@@ -6,9 +6,9 @@ A small hobby add-on that helps a comma with StarPilot remember speed bumps and 
 >
 > **Not released yet.** The package files will be added here after more road tests.
 
-[![Watch the Road Spots film](docs/videos/play.jpg)](docs/videos/road-spots-small.mp4)
+[![Watch the Road Spots film](docs/videos/play.jpg)](https://github.com/sckndgn/ZeroG/raw/main/docs/videos/road-spots-small.mp4)
 
-*Click the picture for the film (3 and a half minutes, 9 MB). There is also a [full-quality version](docs/videos/road-spots.mp4) (28 MB).*
+*Click the picture to download the film (3 and a half minutes, 9 MB). There is also a [full-quality version](https://github.com/sckndgn/ZeroG/raw/main/docs/videos/road-spots.mp4) (28 MB).*
 
 ## Why
 
