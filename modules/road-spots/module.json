@@ -2,7 +2,7 @@
   "id": "road-spots",
   "name": "Road Spots",
   "author": "sckndgn",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "experimental": true,
   "description": "Learns potholes and speed bumps from the device's own motion sensors, per travel direction. Speaks a warning before known potholes and eases the car down before known speed bumps. Everything stays on the device.",
   "notes": "Changes driving, so StarPilot only allows this version on Konik; the voice-only version works on comma connect. With 'Slow down for speed bumps' on, the planner's target speed is lowered before a known bump while StarPilot controls speed. It can only lower speed. Turn the switch off and restart to return to stock. The voice warning and the sensor reading use interfaces outside the documented ZeroG events and may break with a StarPilot update. Sensor layout is verified on the comma 4 only. Pothole detection is based on eyezenheim2's pothole project (github.com/eyezenheim2/openpilot, MIT). The voice is Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. Road clips need a StarPilot build from late December 2026 or newer. All settings apply after a restart.",

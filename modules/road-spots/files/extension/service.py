@@ -31,6 +31,7 @@ CLEAN_M, CLEAN_S = 2.5, 5.0             # a position is "clean" at this accuracy
 BLIND_S, BLIND_M = 10.0, 150.0          # how long and how far a bump is approached on the car's speed alone, without GPS
 TURN_DEG = 25.0                         # turning this much away from the learned approach without GPS ends the approach
 GAP_M = 150.0                           # how far a bump is approached through a stretch for which no approach point is stored
+CORNER_DEG = 50.0                       # with more turn than this still to come on the learned approach, slowing waits for the turn
 RESUME_S = 15.0                         # a bump lost while slowing for it and found again this soon is simply continued
 SWING = {"low": 3.5, "normal": 3.0, "high": 2.5}
 BRAKING = {"gentle": 0.4, "normal": 0.6, "firm": 0.8}
@@ -485,6 +486,7 @@ class Runtime:
       spot, d = tg["spot"], None
       unknown = False
       if p is not None:
+        tg["cur"] = p[2]                   # the car's heading, for the corner rule
         d, way = core.match(spot, p[0], p[1], p[2])
         if d is None:
           # A bump is only found within 4 m of its learned approach. Once it is being approached, twice that
@@ -547,9 +549,12 @@ class Runtime:
           if bump:
             if nxt is None or nxt["spot"] is not bump[1]:
               nxt = tg["next"] = dict(spot=bump[1], gap=0.0, go=False, miss=0.0)
-            # two bumps close together: the straight distance between them is steadier than two GPS distances
+            # two bumps close together on one road: the straight distance between them is steadier than two GPS
+            # distances. Not when they point different ways (one of them is round a corner, 0.4.1): then the
+            # straight distance says nothing about how far the second one is from the car.
             apart = math.hypot(*core.offset_m(spot["lat"], spot["lon"], bump[1]["lat"], bump[1]["lon"]))
-            nxt["gap"], nxt["miss"] = apart if apart < 120.0 and bump[0] > tg["d"] else bump[0] - tg["d"], 0.0
+            in_line = apart < 120.0 and bump[0] > tg["d"] and core.bdiff(spot["hdg"], bump[1]["hdg"]) <= CORNER_DEG
+            nxt["gap"], nxt["miss"] = apart if in_line else bump[0] - tg["d"], 0.0
           elif nxt is not None:
             nxt["miss"] += dt
             if nxt["miss"] > 3.0:
@@ -560,7 +565,7 @@ class Runtime:
 
   def new_target(self, bump, now, p):
     tg = dict(spot=bump[1], d=bump[0], gap=0.0, seen=now, start=now, loose=0.0, off=0.0, blind=0.0, blind_m=0.0, way=None, gap_m=0.0,
-              at=bump[0], hdg=p[2], heading=self.heading, refused=False, acting=False, go=False, easy=False,
+              at=bump[0], hdg=p[2], cur=p[2], heading=self.heading, refused=False, acting=False, go=False, easy=False,
               sent=False, counted=False, vmin=None, system=True, lead=False, felt=None, next=None)
     old, self.resume = self.resume, None
     if old is not None and old[1]["spot"] is bump[1] and 0.0 <= now - old[0] <= RESUME_S:
@@ -608,9 +613,20 @@ class Runtime:
       if c is nxt and dc <= 0.0:
         continue
       v_bump = self.bump_speed(c["spot"])
-      if not c["go"]:
+      # Corner rule (0.4.1), for each of the two bumps by itself: while the car's heading is more than
+      # CORNER_DEG from the bump's and the bump's learned approach turns that much before it (a stored point
+      # nearer than the car still points elsewhere), the car may be going straight on instead: the first part
+      # of the approach is shared with another road. The bump stays where it is (target or next), but slowing
+      # for it does not start and it is not counted as refused until the turn is made. A sharp turn slows the
+      # car anyway; the start right after it gets the wider limit once, for this bump only.
+      held = False
+      if not c["go"] and dc > 5.0 and core.bdiff(tg["cur"], c["spot"]["hdg"]) > CORNER_DEG:
+        held = dc > (core.straight_from(c["spot"], tg["at"], tg["hdg"], tg["way"], CORNER_DEG) if c is tg else
+                     core.straight_from(c["spot"], dc, tg["cur"], None, CORNER_DEG))
+      turned, c["held"] = bool(c.get("held")) and not held, held
+      if not c["go"] and not held:
         need = (v * v - v_bump * v_bump) / (2.0 * max(dc - 5.0, 1.0))
-        if need <= limit:
+        if need <= (max(limit, 2.5 * self.braking) if turned else limit):
           # A late start brakes steadily at what it needs (the hook accepts up to 0.9 m/s2), instead of asking
           # for the gentler ramp that already lies below the car's speed.
           c["go"], c["brake"] = True, min(0.9, max(self.braking, need))
@@ -621,7 +637,7 @@ class Runtime:
           self.stats["slowed"] += 1
         if best is None or ramp < best[0]:
           best = (ramp, c["spot"]["id"], dc, v_bump, c["brake"])
-    if tg["go"] == tg["refused"]:          # the card counts a bump as refused only while the car is not slowing for it
+    if not tg.get("held") and tg["go"] == tg["refused"]:   # the card counts a bump as refused only while the car is not slowing for it
       tg["refused"] = not tg["go"]
       self.stats["refused"] += 1 if tg["refused"] else -1
     if best is None:

@@ -431,6 +431,26 @@ def road_turn(s, d_from, d_to, hdg):
   return best[1] if best else 0.0
 
 
+def straight_from(s, d_from, hdg, way=None, limit=50.0):
+  """From how many metres before spot s its learned approach runs in the spot's own direction (within `limit`
+  degrees) all the way to it: the distance of the farthest stored point before which no point points elsewhere.
+  0.0 = already the nearest point points elsewhere; inf = no point does, or no approach is stored. The approach
+  is the one being followed (way), else the one whose direction at d_from fits heading hdg best."""
+  paths = s.get("paths") or ()
+  if not paths:
+    return float("inf")
+  if way is not None and 0 <= way < len(paths):
+    path = paths[way]
+  else:
+    path = min(paths, key=lambda path: bdiff(min(path, key=lambda p: abs(p[0] - d_from))[3], hdg) if path else 360.0)
+  far = 0.0
+  for p in sorted(path, key=lambda p: p[0]):
+    if bdiff(p[3], s["hdg"]) > limit:
+      return far
+    far = p[0]
+  return float("inf")
+
+
 def ahead(store, lat, lon, hdg, speed, accept, horizon=250.0):
   """Nearest accepted spot ahead on the car's way: (distance m, spot) or None.
   lat/lon must already be advanced for GPS lag. accept(spot) -> bool applies the user's filters."""
