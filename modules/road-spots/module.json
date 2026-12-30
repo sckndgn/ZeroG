@@ -1,0 +1,309 @@
+{
+  "id": "road-spots",
+  "name": "Road Spots",
+  "author": "sckndgn",
+  "version": "0.4.0",
+  "experimental": true,
+  "description": "Learns potholes and speed bumps from the device's own motion sensors, per travel direction. Speaks a warning before known potholes and eases the car down before known speed bumps. Everything stays on the device.",
+  "notes": "Changes driving, so StarPilot only allows this version on Konik; the voice-only version works on comma connect. With 'Slow down for speed bumps' on, the planner's target speed is lowered before a known bump while StarPilot controls speed. It can only lower speed. Turn the switch off and restart to return to stock. The voice warning and the sensor reading use interfaces outside the documented ZeroG events and may break with a StarPilot update. Sensor layout is verified on the comma 4 only. Pothole detection is based on eyezenheim2's pothole project (github.com/eyezenheim2/openpilot, MIT). The voice is Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. Road clips need a StarPilot build from late December 2026 or newer. All settings apply after a restart.",
+  "settings": [
+    {
+      "id": "learn",
+      "type": "toggle",
+      "default": true,
+      "label": "Learn new spots while driving",
+      "description": "Detects potholes and speed bumps from the motion sensors. Restart to apply."
+    },
+    {
+      "id": "homeZone",
+      "type": "toggle",
+      "default": true,
+      "label": "Keep 100 m around trip start and end private",
+      "description": "Nothing is learned or stored within 100 m of where drives start or end. Restart to apply."
+    },
+    {
+      "id": "potholeVoice",
+      "type": "toggle",
+      "default": true,
+      "label": "Voice warning before potholes",
+      "description": "Says 'Pothole ahead' at the prompt volume, never over an alert. Restart to apply."
+    },
+    {
+      "id": "potholeWarnSeconds",
+      "type": "slider",
+      "min": 2,
+      "max": 8,
+      "step": 1,
+      "default": 4,
+      "label": "Pothole warning time (seconds ahead)",
+      "description": "Restart to apply."
+    },
+    {
+      "id": "potholeMinPeak",
+      "type": "slider",
+      "min": 30,
+      "max": 80,
+      "step": 5,
+      "default": 60,
+      "label": "Pothole strength needed for a warning (0.1 m/s2)",
+      "description": "Weaker potholes are still remembered, but not announced. 60 = 6.0 m/s2; lower gives more warnings. Restart to apply."
+    },
+    {
+      "id": "potholeMinPasses",
+      "type": "slider",
+      "min": 1,
+      "max": 10,
+      "step": 1,
+      "default": 2,
+      "label": "Pothole: drives before it counts",
+      "description": "A pothole felt on this many separate drives is treated as real. Restart to apply."
+    },
+    {
+      "id": "bumpSlowdown",
+      "type": "toggle",
+      "default": true,
+      "label": "Slow down for speed bumps",
+      "description": "Changes driving. Lowers the target speed before a known bump while StarPilot controls speed. Restart to apply."
+    },
+    {
+      "id": "bumpMinPasses",
+      "type": "slider",
+      "min": 1,
+      "max": 10,
+      "step": 1,
+      "default": 1,
+      "label": "Speed bump: drives before it counts",
+      "description": "Bumps you confirm in Galaxy always count. Restart to apply."
+    },
+    {
+      "id": "bumpSensitivity",
+      "type": "select",
+      "choices": [
+        "low",
+        "normal",
+        "high"
+      ],
+      "default": "normal",
+      "label": "Speed bump detection sensitivity",
+      "description": "High also marks gentle ramps. Restart to apply."
+    },
+    {
+      "id": "bumpSpeedOverrideKph",
+      "type": "slider",
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "default": 0,
+      "label": "Speed over every bump (km/h, 0 = learned)",
+      "description": "0 uses the speed of your last manual pass over each bump. A speed you set for one bump on the review page or the map still wins. Restart to apply."
+    },
+    {
+      "id": "bumpFallbackKph",
+      "type": "slider",
+      "min": 10,
+      "max": 40,
+      "step": 1,
+      "default": 20,
+      "label": "Speed over a bump with no manual pass yet (km/h)",
+      "description": "Restart to apply."
+    },
+    {
+      "id": "bumpBraking",
+      "type": "select",
+      "choices": [
+        "gentle",
+        "normal",
+        "firm"
+      ],
+      "default": "gentle",
+      "label": "Braking strength before a bump",
+      "description": "0.4, 0.6 or 0.8 m/s2. Restart to apply."
+    },
+    {
+      "id": "bumpComfort",
+      "type": "select",
+      "choices": [
+        "off",
+        "soft",
+        "medium",
+        "firm"
+      ],
+      "default": "off",
+      "label": "Lower a bump's speed after a harsh pass",
+      "description": "After the car drove a bump and the shake was above 3, 4 or 5 m/s2, that bump is taken 10% slower, never below 70% of your own speed there or 10 km/h. Your next manual pass resets it. Restart to apply."
+    },
+    {
+      "id": "roadCard",
+      "type": "toggle",
+      "default": false,
+      "label": "Show the next spot on the road screen",
+      "description": "A small card with the distance to the next known spot. Restart to apply."
+    },
+    {
+      "id": "roadClips",
+      "type": "toggle",
+      "default": false,
+      "label": "Keep a short road clip of each spot",
+      "description": "While parked, cuts about 5 s of the road recording per spot for the map page (road camera only, no sound, 50 MB in all). Clips show other cars and possibly number plates; anyone who can open the map can watch them. Restart to apply."
+    }
+  ],
+  "extension": {
+    "version": 1,
+    "access": [
+      "python",
+      "display",
+      "storage",
+      "driving",
+      "audio",
+      "location",
+      "vehicle",
+      "sensors",
+      "actions"
+    ],
+    "service": {
+      "events": [
+        "startup",
+        "tick",
+        "onroad",
+        "offroad",
+        "action"
+      ],
+      "period": 2,
+      "mode": "always"
+    },
+    "bindings": {
+      "audio.load": {
+        "handler": "sound_load",
+        "when": "potholeVoice"
+      },
+      "openpilot.selfdrive.ui.soundd:Soundd.get_audible_alert": {
+        "handler": "sound_alert",
+        "when": "potholeVoice"
+      },
+      "navigation.speed": {
+        "handler": "bump_speed",
+        "when": "bumpSlowdown"
+      }
+    },
+    "views": [
+      {
+        "id": "status",
+        "surface": "galaxy",
+        "title": "Road Spots",
+        "key": "status",
+        "open": "review"
+      },
+      {
+        "id": "counts",
+        "surface": "galaxy",
+        "title": "Known spots",
+        "key": "counts"
+      },
+      {
+        "id": "last_drive",
+        "surface": "galaxy",
+        "title": "Last drive",
+        "key": "last"
+      },
+      {
+        "id": "clips",
+        "surface": "galaxy",
+        "title": "Road clips",
+        "key": "clips",
+        "when": "roadClips"
+      },
+      {
+        "id": "test_voice",
+        "surface": "galaxy",
+        "title": "Test voice",
+        "action": "test_voice"
+      },
+      {
+        "id": "review",
+        "surface": "galaxy",
+        "page": "review",
+        "title": "Review spots",
+        "key": "review",
+        "style": "hero"
+      },
+      {
+        "id": "review_detail",
+        "surface": "galaxy",
+        "page": "review",
+        "title": "Details",
+        "key": "detail"
+      },
+      {
+        "id": "prev",
+        "surface": "galaxy",
+        "page": "review",
+        "title": "Previous",
+        "action": "prev"
+      },
+      {
+        "id": "next",
+        "surface": "galaxy",
+        "page": "review",
+        "title": "Next",
+        "action": "next"
+      },
+      {
+        "id": "confirm",
+        "surface": "galaxy",
+        "page": "review",
+        "title": "Confirm this spot",
+        "action": "confirm"
+      },
+      {
+        "id": "other_kind",
+        "surface": "galaxy",
+        "page": "review",
+        "title": "Change kind: speed bump / pothole",
+        "action": "other_kind"
+      },
+      {
+        "id": "slower",
+        "surface": "galaxy",
+        "page": "review",
+        "title": "Bump speed: 2 km/h slower",
+        "action": "slower"
+      },
+      {
+        "id": "faster",
+        "surface": "galaxy",
+        "page": "review",
+        "title": "Bump speed: 2 km/h faster",
+        "action": "faster"
+      },
+      {
+        "id": "learned_speed",
+        "surface": "galaxy",
+        "page": "review",
+        "title": "Bump speed: back to learned",
+        "action": "learned_speed"
+      },
+      {
+        "id": "delete",
+        "surface": "galaxy",
+        "page": "review",
+        "title": "Delete this spot",
+        "action": "delete"
+      },
+      {
+        "id": "road",
+        "surface": "road",
+        "title": "Road",
+        "key": "road",
+        "when": "roadCard",
+        "style": "compact"
+      }
+    ],
+    "workers": {
+      "clips": {
+        "mode": "parked",
+        "intervalMs": 3000,
+        "when": "roadClips"
+      }
+    }
+  }
+}

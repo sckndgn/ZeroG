@@ -6,7 +6,7 @@ A small hobby add-on that helps a comma with StarPilot remember speed bumps and 
 
 > **Use it at your own risk.** This is an experiment by one StarPilot user, tested on one car. It can miss a bump, find it too late, or slow down where there is nothing. You are always the driver: watch the road and be ready to brake. There is no warranty.
 >
-> **Not released yet.** The package files will be added here after more road tests.
+> **Test version (beta branch).** This is 0.4.0. It passed the offline tests, but it has not been driven on the road yet. The version before it, 0.3.0, had one short road test.
 
 https://github.com/user-attachments/assets/8e3beeeb-c394-4c6e-9b88-1b90dd2a758b
 
@@ -70,9 +70,9 @@ With the optional **Road Spots Map** package, you can also see and correct your 
 
 If you're unsure, start with voice only.
 
-## Install, after the release
+## Install the test version
 
-ZeroG is the add-on system inside StarPilot. While parked, open **Galaxy → ZeroG → Sources → GitHub**, enter `sckndgn/ZeroG` (or `sckndgn/ZeroG@voice` for voice only), install **Road Spots** and restart. You need a comma 4 and StarPilot with ZeroG extensions; we use 7.1.5 (testing).
+ZeroG is the add-on system inside StarPilot. While parked, open **Galaxy → ZeroG → Sources → GitHub**, enter `sckndgn/ZeroG@beta`, install **Road Spots** and, if you want the map, **Road Spots Map**, then restart. The voice-only version isn't on this branch yet. You need a comma 4 and StarPilot with ZeroG extensions; we use 7.1.5 (testing).
 
 ## Thank you, eyezenheim2
 

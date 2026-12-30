@@ -1,0 +1,484 @@
+"""Road Spots core: detection, matching and the spot store. Pure Python, no I/O except SpotStore.load/save."""
+import json
+import math
+import os
+from collections import deque
+
+GPS_LAG_S = 0.24            # GPS position is this much older than the car's speed signal
+EARTH = 111320.0
+BUMP, POTHOLE = "b", "p"
+
+
+def bdiff(a, b):
+  return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def sdiff(a, b):
+  """Turn from heading b to heading a in degrees, clockwise positive."""
+  return (a - b + 180.0) % 360.0 - 180.0
+
+
+def offset_m(lat0, lon0, lat, lon):
+  """East, north in metres from (lat0, lon0) to (lat, lon)."""
+  return (lon - lon0) * EARTH * math.cos(math.radians(lat0)), (lat - lat0) * EARTH
+
+
+def advance(lat, lon, heading, metres):
+  h = math.radians(heading)
+  return (lat + metres * math.cos(h) / EARTH,
+          lon + metres * math.sin(h) / (EARTH * max(.01, math.cos(math.radians(lat)))))
+
+
+def along_across(lat0, lon0, heading, lat, lon):
+  """Distance ahead (+) and to the right (+) of a point, seen from (lat0, lon0) looking along heading."""
+  e, n = offset_m(lat0, lon0, lat, lon)
+  h = math.radians(heading)
+  return e * math.sin(h) + n * math.cos(h), e * math.cos(h) - n * math.sin(h)
+
+
+class BumpDetector:
+  """Speed bump = the car pitches by SWING degrees or more within WINDOW seconds.
+  Feed pitch rate in rad/s at about 100 Hz. Returns (swing in degrees, time of the bump) once per bump, else None."""
+  HP_HZ, LP_HZ, WINDOW, REFRACTORY = 0.3, 6.0, 1.0, 2.0
+
+  def __init__(self, swing_deg=3.0):
+    self.swing = swing_deg
+    self.t = None
+    self.hp_prev = self.hp = self.lp = self.angle = 0.0
+    self.lows, self.highs = deque(), deque()     # sliding minimum and maximum of the last WINDOW seconds
+    self.quiet_until = 0.0
+    self.best = (0.0, 0.0)
+
+  def update(self, t, rate):
+    if self.t is None or not 0 < t - self.t < 0.1:
+      self.t, self.hp_prev, self.hp, self.lp, self.angle = t, rate, 0.0, 0.0, 0.0
+      self.lows.clear(); self.highs.clear()
+      return None
+    dt = t - self.t
+    self.t = t
+    a = 1.0 / (1.0 + 2 * math.pi * self.HP_HZ * dt)
+    self.hp = a * (self.hp + rate - self.hp_prev)
+    self.hp_prev = rate
+    b = 2 * math.pi * self.LP_HZ * dt
+    self.lp += (self.hp - self.lp) * b / (1.0 + b)
+    self.angle = self.angle * (1.0 - 2 * math.pi * self.HP_HZ * dt) + math.degrees(self.lp) * dt
+    lows, highs, angle, oldest = self.lows, self.highs, self.angle, t - self.WINDOW
+    while lows and lows[-1][1] > angle:
+      lows.pop()
+    lows.append((t, angle))
+    while lows[0][0] < oldest:
+      lows.popleft()
+    while highs and highs[-1][1] < angle:
+      highs.pop()
+    highs.append((t, angle))
+    while highs[0][0] < oldest:
+      highs.popleft()
+    if t < self.quiet_until:
+      return None
+    lo, hi = lows[0], highs[0]
+    swing = hi[1] - lo[1]
+    if swing >= self.swing and swing > self.best[0]:
+      self.best = (swing, (lo[0] + hi[0]) / 2.0)   # keep growing; the bump sits between the two extremes
+      return None
+    if self.best[0] and (swing < self.swing or t - self.best[1] > self.WINDOW):
+      out, self.best = self.best, (0.0, 0.0)
+      self.quiet_until = t + self.REFRACTORY
+      return out
+    return None
+
+
+# Based on the pothole detector of eyezenheim2's openpilot fork (openpilot/selfdrive/potholes/jolts.py, branch
+# planted_steering2, https://github.com/eyezenheim2/openpilot), MIT licence: the 0.25 s high-pass and the length of the
+# filtered vector, which does not depend on how the device is mounted. Licence text: jolts.license.txt.
+class JoltDetector:
+  """Pothole = a short shake. Length of the acceleration vector after removing its slow part.
+  Feed (x, y, z) in m/s2 at about 100 Hz. Returns the peak once per jolt, else None."""
+  TAU, REFRACTORY, HOLD = 0.25, 1.0, 0.3
+
+  def __init__(self, threshold=3.0):
+    self.threshold = threshold
+    self.t = None
+    self.mean = [0.0, 0.0, 0.0]
+    self.peak = 0.0
+    self.peak_until = self.quiet_until = 0.0
+
+  def update(self, t, x, y, z):
+    if self.t is None or not 0 < t - self.t < 0.1:
+      self.t, self.mean, self.peak = t, [x, y, z], 0.0
+      return None
+    k = min(1.0, (t - self.t) / self.TAU)
+    self.t = t
+    m = self.mean
+    d = math.sqrt((x - m[0]) ** 2 + (y - m[1]) ** 2 + (z - m[2]) ** 2)
+    m[0] += (x - m[0]) * k; m[1] += (y - m[1]) * k; m[2] += (z - m[2]) * k
+    if t < self.quiet_until:
+      return None
+    if d >= self.threshold:
+      if not self.peak:
+        self.peak_until = t + self.HOLD
+      self.peak = max(self.peak, d)
+    if self.peak and t >= self.peak_until:
+      out, self.peak = self.peak, 0.0
+      self.quiet_until = t + self.REFRACTORY
+      return out
+    return None
+
+
+class SpotStore:
+  """Spots per travel direction. A spot: id, kind, lat, lon, hdg, n (drives), conf (1 user confirmed,
+  0 learned, -1 user deleted), peak, v (last manual passing speed m/s or 0), vs (speed set by the user for this
+  bump, m/s; missing or 0 = none), obs (recent positions), drive."""
+  RADIUS, HEADING, KEEP = 12.0, 35.0, 9
+  CELL = 0.003  # degrees, about 250-330 m
+
+  def __init__(self, path=None, limit=4000):
+    self.path, self.limit = path, limit
+    self.spots, self.next_id, self.grid, self.dirty = [], 1, {}, False
+    self.zones = []            # places where drives started or ended: nothing is learned around them
+    self.clock = 0.0           # newest time of day this file has seen; the package's time never goes back before it
+    self.restamp = False       # file from a version that stamped spots with the device clock, which can be wrong
+
+  # -- persistence
+  def load(self):
+    try:
+      if self.path and os.path.getsize(self.path) <= 4 << 20:
+        with open(self.path) as f:
+          data = json.load(f)
+        self.spots = [s for s in data["spots"] if self._valid(s)]
+        self.next_id = max([int(data.get("next", 1))] + [s["id"] + 1 for s in self.spots])
+        self.zones = [[float(a), float(b)] for a, b in data.get("zones", [])][-12:]
+        self.clock = float(data.get("clock", 0.0))
+        self.restamp = "clock" not in data
+    except (OSError, ValueError, KeyError, TypeError):
+      self.spots, self.next_id, self.zones, self.clock, self.restamp = [], 1, [], 0.0, False
+    self._index()
+    return self
+
+  ONE_OFF_DAYS, ONE_OFF_MAX = 60, 1500
+
+  def kept(self, now):
+    """Everything except stale one-off potholes: a shake felt once is kept for 60 days (newest 1500), so a
+    second drive can confirm it even after a restart."""
+    firm = [s for s in self.spots if s["kind"] == BUMP or s["n"] >= 2 or s["conf"]]
+    loose = [s for s in self.spots if not (s["kind"] == BUMP or s["n"] >= 2 or s["conf"])]
+    if now and self.restamp:
+      for s in loose:
+        s["t"] = int(now)       # their age is unknown: the 60 days start now
+      self.restamp = False
+    loose = [s for s in loose if not now or not s.get("t") or now - s["t"] <= self.ONE_OFF_DAYS * 86400]
+    loose.sort(key=lambda s: s.get("t", 0), reverse=True)
+    return firm + loose[:self.ONE_OFF_MAX]
+
+  def save(self, now=0):
+    """True when nothing is left to write. A failed write keeps `dirty`, so the caller can try again later."""
+    if not self.path or not self.dirty:
+      return True
+    tmp = self.path + ".tmp"
+    try:
+      # ZeroG creates its storage folder only inside Context.save(), which this package does not use
+      os.makedirs(os.path.dirname(self.path) or ".", mode=0o700, exist_ok=True)
+      with open(tmp, "w") as f:
+        self.clock = max(self.clock, now)
+        json.dump({"version": 1, "next": self.next_id, "zones": self.zones, "clock": self.clock, "spots": self.kept(now)}, f,
+                  separators=(",", ":"))
+      os.replace(tmp, self.path)
+    except (OSError, ValueError, TypeError):
+      try:
+        os.unlink(tmp)
+      except OSError:
+        pass
+      return False
+    self.dirty = False
+    return True
+
+  @staticmethod
+  def _valid(s):
+    try:
+      return (s["kind"] in (BUMP, POTHOLE) and -90 <= s["lat"] <= 90 and -180 <= s["lon"] <= 180 and 0 <= s["hdg"] < 360
+              and type(s["id"]) is int and type(s["n"]) is int and s["conf"] in (-1, 0, 1) and isinstance(s["obs"], list))
+    except (KeyError, TypeError):
+      return False
+
+  def _cell(self, lat, lon):
+    return int(lat // self.CELL), int(lon // self.CELL)
+
+  def _index(self):
+    self.grid = {}
+    for s in self.spots:
+      self.grid.setdefault(self._cell(s["lat"], s["lon"]), []).append(s)
+
+  def near(self, lat, lon):
+    ci, cj = self._cell(lat, lon)
+    for i in (ci - 1, ci, ci + 1):
+      for j in (cj - 1, cj, cj + 1):
+        yield from self.grid.get((i, j), ())
+
+  # -- home zones
+  def in_zone(self, lat, lon, radius):
+    return any(math.hypot(*offset_m(z[0], z[1], lat, lon)) <= radius for z in self.zones)
+
+  def add_zone(self, lat, lon, radius):
+    """Remember a drive start or end, and forget learned spots around it (user-confirmed ones stay)."""
+    if not self.in_zone(lat, lon, radius / 2):
+      self.zones = (self.zones + [[round(lat, 5), round(lon, 5)]])[-12:]
+    before = len(self.spots)
+    self.spots = [s for s in self.spots if s["conf"] == 1 or math.hypot(*offset_m(lat, lon, s["lat"], s["lon"])) > radius]
+    if len(self.spots) != before:
+      self._index()
+    self.dirty = True
+
+  # -- learning
+  def observe(self, kind, lat, lon, hdg, peak, drive, now=0, path=None):
+    """One detection. Returns the spot it was added to."""
+    best = None
+    for s in self.near(lat, lon):
+      if bdiff(hdg, s["hdg"]) > self.HEADING:
+        continue
+      e, n = offset_m(s["lat"], s["lon"], lat, lon)
+      d = math.hypot(e, n)
+      if d <= self.RADIUS and (best is None or d < best[0]):
+        best = (d, s)
+    if best is None:
+      s = dict(id=self.next_id, kind=kind, lat=round(lat, 6), lon=round(lon, 6), hdg=round(hdg) % 360, n=0, conf=0,
+               peak=0.0, v=0.0, obs=[], drive="", t=0)
+      self.next_id += 1
+      self.spots.append(s)
+      self.grid.setdefault(self._cell(s["lat"], s["lon"]), []).append(s)   # the stored, rounded position
+    else:
+      s = best[1]
+    if s["conf"] == -1:
+      return s                                   # the user deleted it: never learn it back
+    if kind == BUMP and s["kind"] == POTHOLE and s["conf"] == 0:
+      s["kind"] = BUMP                           # a pitch swing outranks a shake unless the user decided
+    if s["drive"] != drive:
+      s["drive"] = drive
+      s["n"] += 1
+      if path:
+        self._add_path(s, path)
+      s["obs"] = (s["obs"] + [[round(lat, 6), round(lon, 6), round(hdg)]])[-self.KEEP:]
+      lats = sorted(o[0] for o in s["obs"]); lons = sorted(o[1] for o in s["obs"])
+      old = self._cell(s["lat"], s["lon"])
+      s["lat"], s["lon"] = lats[len(lats) // 2], lons[len(lons) // 2]
+      x = sum(math.sin(math.radians(o[2])) for o in s["obs"]); y = sum(math.cos(math.radians(o[2])) for o in s["obs"])
+      s["hdg"] = round(math.degrees(math.atan2(x, y))) % 360
+      new = self._cell(s["lat"], s["lon"])
+      if new != old:
+        try:
+          self.grid[old].remove(s)
+        except (KeyError, ValueError):
+          self._index()                          # index out of step with the spots: rebuild it, never fail
+        else:
+          self.grid.setdefault(new, []).append(s)
+    s["peak"] = round(max(peak, s["peak"] * 0.8), 2)   # recent strength: an old strong shake fades, so a repaired
+                                                       # pothole goes quiet by itself
+    s["t"] = int(now)
+    if len(self.spots) > self.limit:
+      self._trim()
+    self.dirty = True
+    return s
+
+  @staticmethod
+  def _add_path(s, path):
+    """Keep up to three ways of reaching the spot (it may be approached from different streets).
+    A path is a list of [metres before the spot, lat, lon, heading]. A new pass over a known way renews the
+    points it has and keeps the old ones where it has none (GPS was poor there), so a path never gets worse."""
+    paths = s.get("paths") or ([s.pop("path")] if s.get("path") else [])
+    def same(a, b):
+      pairs = [(p, q) for p in a for q in b if abs(p[0] - q[0]) <= 10]
+      near = [x for x in pairs if x[0][0] <= 110] or pairs     # streets join: judge by the last 110 m when both have it
+      return bool(near) and all(bdiff(p[3], q[3]) <= 20 and math.hypot(*offset_m(p[1], p[2], q[1], q[2])) <= 12 for p, q in near)
+    for i, old in enumerate(paths):
+      if same(old, path):
+        slots = {round(q[0] / 50.0) for q in path}
+        paths[i] = sorted(path + [p for p in old if round(p[0] / 50.0) not in slots], key=lambda p: p[0])[:6]
+        break
+    else:
+      paths = (paths + [path])[-3:]
+    s["paths"] = paths
+
+  def _trim(self):
+    self.spots.sort(key=lambda s: (s["conf"] != 0, s["n"]), reverse=True)
+    del self.spots[self.limit * 9 // 10:]
+    self._index()
+
+  def spread_m(self, s):
+    """Largest distance of a stored observation from the spot's position."""
+    return max((math.hypot(*offset_m(s["lat"], s["lon"], o[0], o[1])) for o in s["obs"]), default=0.0)
+
+  def manual_speed(self, s, v):
+    """The driver's own speed over this bump. It also clears any comfort reduction."""
+    if v >= 5 / 3.6:                       # slower was a stop
+      s["v"] = round(min(max(v, 8 / 3.6), 40 / 3.6), 2)   # the package never asks for less than 8 or more than 40 km/h
+      s["vc"] = 0.0
+      self.dirty = True
+
+  def set_speed(self, s, kph):
+    """A crossing speed the user chose for this bump (8 to 40 km/h); 0 removes it. The learned speed stays."""
+    s["vs"] = round(min(max(kph, 8), 40) / 3.6, 2) if kph else 0.0
+    self.dirty = True
+
+  @staticmethod
+  def own_speed(s):
+    """The user's speed for this bump in m/s, or 0.0. Anything that is not a sensible number counts as none."""
+    v = s.get("vs")
+    return float(v) if type(v) in (int, float) and 8 / 3.6 - 0.01 <= v <= 40 / 3.6 + 0.01 else 0.0
+
+  def comfort_speed(self, s, v):
+    """A lower speed chosen by the comfort option; kept apart from the driver's own speed."""
+    s["vc"] = round(v, 2)
+    self.dirty = True
+
+
+NEAR_M = 40.0          # inside this distance the spot must lie straight ahead in a narrow corridor
+CRUMB_SIDE_M = 4.0     # how far beside a learned approach point the car may be (lane width; GPS repeats within 1-2 m)
+CRUMB_ALONG_M = 30.0
+HOLD_SIDE_M = 8.0      # the same for a bump that is already being approached (another lane, GPS after a dropout)
+SPAN_MAX_M = 160.0     # two neighbouring approach points this far apart at most are joined by a straight line
+SPAN_BEND_DEG = 20.0   # ... and only if the road turns no more than this between them
+
+
+def corridor(d):
+  """Allowed sideways offset of a spot d metres straight ahead. Measured on 915 km of tracks: a point on the
+  car's own path lies within about this for 99% at 25 m and 97% at 50 m; it is used inside 40 m, or up to
+  250 m only for a spot that has no learned approach path."""
+  return 3.0 + 0.04 * max(d, 0.0)
+
+
+def _spans(s, path):
+  """Stretches of a learned approach that no single point covers: (far point, near point, chord length, chord
+  heading, bend) for neighbouring points, the spot itself being the nearest one. A point covers 30 m each way, so
+  only longer steps are listed; a step that is too long, bends too much, or whose straight length does not fit
+  the driven length is left out (the road between is unknown then)."""
+  pts = [[0.0, s["lat"], s["lon"], s["hdg"]]] + sorted(path, key=lambda p: p[0])
+  for near, far in zip(pts, pts[1:]):
+    step = far[0] - near[0]
+    if not 2.0 * CRUMB_ALONG_M < step <= SPAN_MAX_M:
+      continue
+    bend = bdiff(near[3], far[3])
+    e, n = offset_m(far[1], far[2], near[1], near[2])
+    chord = math.hypot(e, n)
+    if bend > SPAN_BEND_DEG or abs(chord - step) > 0.2 * step:
+      continue
+    yield far, near, chord, math.degrees(math.atan2(e, n)) % 360.0, bend
+
+
+def match(s, lat, lon, hdg, side_m=CRUMB_SIDE_M):
+  """(distance in metres to spot s, which learned approach matched) if the car is on the way to it, else
+  (None, None). The approach is its index in s["paths"], or -1 when the spot lies straight ahead.
+  Far away the car must be on the path that led to the spot when it was learned, so a spot on a road
+  beside ours does not match: within 30 m of a learned point, or on the straight line between two
+  neighbouring points when the road is known to be nearly straight there. Close by, the spot must be straight
+  ahead in a narrow corridor. side_m is 4 m for finding a spot; the caller may widen it for a bump it is
+  already approaching."""
+  if bdiff(hdg, s["hdg"]) <= SpotStore.HEADING:
+    d, side = along_across(lat, lon, hdg, s["lat"], s["lon"])
+    if -20.0 < d <= (NEAR_M if s.get("paths") else 250.0) and abs(side) <= corridor(d) + side_m - CRUMB_SIDE_M:
+      return d, -1
+  best = way = None
+  for k, path in enumerate(s.get("paths") or ()):
+    for dist, clat, clon, chdg in path:
+      if bdiff(hdg, chdg) <= 25.0:
+        a, side = along_across(clat, clon, chdg, lat, lon)
+        if abs(a) <= CRUMB_ALONG_M and abs(side) <= side_m and (best is None or dist - a < best):
+          best, way = dist - a, k
+    for far, near, chord, line, bend in _spans(s, path):
+      a, side = along_across(far[1], far[2], line, lat, lon)
+      if 0.0 <= a <= chord:
+        part = a / chord
+        # a gently bending road leaves its chord by about length x bend / 8
+        if (abs(side) <= side_m + chord * math.radians(bend) / 8.0 and bdiff(hdg, far[3] + sdiff(near[3], far[3]) * part) <= 25.0):
+          d = far[0] - part * (far[0] - near[0])
+          if best is None or d < best:
+            best, way = d, k
+  return best, way
+
+
+def locate(s, lat, lon, hdg, side_m=CRUMB_SIDE_M):
+  """Distance in metres to spot s if the car is on the way to it (negative once passed), else None. See match()."""
+  return match(s, lat, lon, hdg, side_m)[0]
+
+
+def known(s, d, way=None):
+  """Does spot s have a learned approach that says where the road runs d metres before it? `way` is the approach
+  that matched last (from match()), or None for any of them. False means: at this distance nothing was stored, so
+  a position there cannot say whether the car is still on the way."""
+  if d <= NEAR_M + 5.0:
+    return True
+  paths = s.get("paths") or ()
+  if way is not None and 0 <= way < len(paths):
+    paths = (paths[way],)
+  for path in paths:
+    if any(abs(p[0] - d) <= CRUMB_ALONG_M for p in path) or any(near[0] <= d <= far[0] for far, near, _, _, _ in _spans(s, path)):
+      return True
+  return not paths
+
+
+def road_turn(s, d_from, d_to, hdg):
+  """How far the road to spot s turns (degrees, clockwise positive) between d_from and d_to metres before it,
+  read from the learned approach whose direction at d_from fits heading hdg best. 0 without a learned approach."""
+  def at(knots, d):
+    d = max(d, 0.0)
+    for (d0, h0), (d1, h1) in zip(knots, knots[1:]):
+      if d <= d1:
+        return h0 + sdiff(h1, h0) * (d - d0) / max(d1 - d0, 1.0)
+    return knots[-1][1]
+  best = None
+  for path in s.get("paths") or ():
+    knots = [(0.0, s["hdg"])] + sorted((p[0], p[3]) for p in path)
+    start = at(knots, d_from)
+    if best is None or bdiff(start, hdg) < best[0]:
+      best = (bdiff(start, hdg), sdiff(at(knots, d_to), start))
+  return best[1] if best else 0.0
+
+
+def ahead(store, lat, lon, hdg, speed, accept, horizon=250.0):
+  """Nearest accepted spot ahead on the car's way: (distance m, spot) or None.
+  lat/lon must already be advanced for GPS lag. accept(spot) -> bool applies the user's filters."""
+  if speed < 3.0:
+    return None                                  # GPS heading is not trustworthy when crawling
+  best = None
+  for s in store.near(lat, lon):
+    if s["conf"] == -1 or not accept(s):
+      continue
+    d = locate(s, lat, lon, hdg)
+    if d is not None and 0.0 < d <= horizon and (best is None or d < best[0]):
+      best = (d, s)
+  return best
+
+
+REACH_M = 300.0         # no spot or approach point farther than this can match (250 m paths + 30 m + margin)
+
+
+def ahead_both(store, lat, lon, hdg, speed, pothole_ok, bump_ok, bump_horizon=250.0, skip=()):
+  """One pass over the nearby spots: (nearest accepted pothole, nearest accepted bump), each (distance m, spot)
+  or None. Same result as two ahead() calls. Most spots are dropped by a plain distance test before any
+  direction maths. Bumps whose id is in skip are left out (the one being approached, the one just crossed)."""
+  if speed < 3.0:
+    return None, None
+  pothole = bump = None
+  k = EARTH * math.cos(math.radians(lat))
+  limit = REACH_M * REACH_M
+  for s in store.near(lat, lon):
+    n = (s["lat"] - lat) * EARTH
+    e = (s["lon"] - lon) * k
+    if n * n + e * e > limit or s["conf"] == -1:
+      continue
+    if s["kind"] == BUMP:
+      if s["id"] not in skip and bump_ok(s):
+        d = locate(s, lat, lon, hdg)
+        if d is not None and 0.0 < d <= bump_horizon and (bump is None or d < bump[0]):
+          bump = (d, s)
+    elif pothole_ok(s):
+      d = locate(s, lat, lon, hdg)
+      if d is not None and 0.0 < d <= 250.0 and (pothole is None or d < pothole[0]):
+        pothole = (d, s)
+  return pothole, bump
+
+
+def ramp_speed(v_bump, distance, decel, margin=5.0):
+  """Speed allowed now so that a steady `decel` reaches v_bump `margin` metres before the bump."""
+  return math.sqrt(v_bump * v_bump + 2.0 * decel * max(0.0, distance - margin))
+
+
+def fix_ok(has_fix, accuracy, age_s):
+  return bool(has_fix) and 0.0 <= accuracy <= 5.0 and 0.0 <= age_s <= 1.0

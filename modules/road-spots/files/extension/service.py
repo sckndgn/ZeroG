@@ -1,0 +1,954 @@
+"""Road Spots service. A background thread reads the motion sensors and GPS, learns spots, and tells soundd
+(voice) and the planner hook (slowdown) what is ahead over two private channels. handle() only reports and
+applies Galaxy actions. Positions never leave this process except as distances."""
+import json
+import math
+import re
+import stat
+import struct
+import threading
+import os
+import time
+from collections import deque
+
+try:
+  from . import core
+except ImportError:                       # local simulation loads this file without its package
+  import importlib.util
+  import os
+  _spec = importlib.util.spec_from_file_location("road_spots_core", os.path.join(os.path.dirname(__file__), "core.py"))
+  core = importlib.util.module_from_spec(_spec)
+  _spec.loader.exec_module(core)
+
+VOICE_CHANNEL, SLOW_CHANNEL = "roadSpotsVoice", "roadSpotsSlow"
+VOICE = struct.Struct("<QI")
+SLOW = struct.Struct("<QIfff")
+ZONE_M = 100.0
+LEARN_PEAK = 3.0
+START_ZONE_M = 150.0                    # a start zone is only placed if the first good position comes this early
+SLOW_REACH_M, SLOW_WAIT_S = 30.0, 40.0   # a bump crossed below 3 m/s: how far and how long it may wait for a good position
+CLEAN_M, CLEAN_S = 2.5, 5.0             # a position is "clean" at this accuracy or better, this long after a GPS dropout
+BLIND_S, BLIND_M = 10.0, 150.0          # how long and how far a bump is approached on the car's speed alone, without GPS
+TURN_DEG = 25.0                         # turning this much away from the learned approach without GPS ends the approach
+GAP_M = 150.0                           # how far a bump is approached through a stretch for which no approach point is stored
+RESUME_S = 15.0                         # a bump lost while slowing for it and found again this soon is simply continued
+SWING = {"low": 3.5, "normal": 3.0, "high": 2.5}
+BRAKING = {"gentle": 0.4, "normal": 0.6, "firm": 0.8}
+COMFORT = {"soft": 3.0, "medium": 4.0, "firm": 5.0}   # shake in m/s2 above which a pass counts as harsh
+KPH = 1 / 3.6
+SPEED_STEP = 2                          # km/h per press of "Slower" / "Faster" on the review page
+# Shared with the Road Spots Map package, which has no access to the spots file: this package writes the list for
+# it and reads its edit requests, both under fixed names in ZeroG's storage folder.
+EXPORT_NAME, REQUESTS_NAME = "road-spots.export.json", "road-spots.requests.json"
+REQUEST_ACTIONS = ("confirm", "delete", "as_bump", "as_pothole", "speed")
+# Road clips (optional): where the last felt pass of a spot is in the small road recording. The clips worker cuts.
+PASSES_NAME, CLIPS_NAME = "road-spots.passes.json", "road-spots.clips.json"
+VIDEO_TOPIC, VIDEO_FPS, VIDEO_FRAMES = "qNarrowRoadEncodeIdx", 20, 1200   # 20 pictures a second, 1,200 in a one-minute file
+ROUTE_FORM = re.compile(r"[0-9a-f]{8}--[0-9a-f]{10}\Z")
+RUNTIME = None
+
+
+class Runtime:
+  def __init__(self, context):
+    s = context.settings
+    self.learn = s.get("learn", True)
+    self.home_zone = s.get("homeZone", True)
+    self.voice = s.get("potholeVoice", True)
+    self.warn_s = float(s.get("potholeWarnSeconds", 4))
+    self.min_peak = s.get("potholeMinPeak", 60) / 10.0
+    self.pothole_passes = int(s.get("potholeMinPasses", 2))
+    self.slow = s.get("bumpSlowdown", True)
+    self.bump_passes = int(s.get("bumpMinPasses", 1))
+    self.override = s.get("bumpSpeedOverrideKph", 0) * KPH
+    self.fallback = s.get("bumpFallbackKph", 20) * KPH
+    self.braking = BRAKING.get(s.get("bumpBraking"), 0.4)
+    self.comfort = COMFORT.get(s.get("bumpComfort"))
+    storage = getattr(context, "storage", None)
+    self.store = core.SpotStore(str(storage) + ".spots.json" if storage else None).load()
+    self.lock = threading.Lock()
+    self.bump = core.BumpDetector(SWING.get(s.get("bumpSensitivity"), 3.0))
+    self.jolt = core.JoltDetector(LEARN_PEAK)
+    self.fixes = deque(maxlen=60)
+    self.trail = deque(maxlen=70)          # breadcrumbs every 5 m: (time, odometer m, lat, lon, heading, speed)
+    self.odo, self.last_now, self.note = 0.0, 0.0, ""
+    self.searched, self.found, self.learn_errors, self.done = 0.0, (None, None), 0, {}
+    self.jolts, self.bump_times = [], deque(maxlen=8)
+    self.recent = deque(maxlen=160)       # every step of the last seconds: (time, odometer m, speed, system driving, lead close)
+    self.events = []                     # bumps just felt: waiting for their passing speed or for a position
+    self.shakes = deque(maxlen=20)        # (time, peak) of every recent shake, for the comfort check
+    self.gravity = [0.0, 0]              # sum and count of the vertical axis, to check the sensor layout
+    self.layout_ok = None
+    self.drive, self.driving, self.started = self.drive_id(), False, False
+    self.requests = deque()              # drive start/end asked for by handle(); applied by the sensor thread
+    self.gps_clock = None                # GPS time minus this process's monotonic clock, once there was a fix
+    self.trip_odo, self.step_errors, self.step_error = 0.0, 0, ""
+    self.bad_fix = -1e9                  # sensor time of the last GPS dropout (no fix, accuracy over 5 m, or a gap)
+    # Turning rate from the gyro's vertical axis. It has a steady offset of about 1 deg/s, learned at standstill and
+    # from the GPS heading: raw = integral of the axis, num/den = offset, heading = integral with the offset removed.
+    self.yaw = dict(raw=0.0, num=0.0, den=0.0, prev=None, last=None, up=1.0)
+    self.heading = 0.0
+    self.resume = self.promote = None    # (time, target) lost while slowing; (time, spot id) of a second bump already slowing
+    self.seq, self.voice_left, self.voice_packet = 0, 0, None
+    self.announced = {}
+    self.target = None                   # bump being approached: dict(spot, armed, refused, vmin, system, lead)
+    self.stats = dict(bumps=0, potholes=0, warned=0, slowed=0, refused=0)
+    self.road, self.status, self.error = "", "Starting", ""
+    self.review, self.saved_at, self.save_errors, self.faults = 0, time.monotonic(), 0, 0
+    self.shared = os.path.dirname(self.store.path) if self.store.path else None   # ZeroG's storage folder
+    self.export_due, self.requests_done, self.requests_bad = True, 0, 0
+    self.clips = bool(s.get("roadClips", False))
+    self.frame = None                    # newest picture of the road recording: (its time, segment, number in the file, received)
+    self.route, self.route_tries = None, 0
+    self.passes, self.passes_due = {}, False   # spot id -> [route, segment, picture, speed, clock time] of its last felt pass
+    self.clip_text, self.clip_read = "", -1e9
+    self.thread = threading.Thread(target=self.run, daemon=True)
+    self.thread.start()
+
+  # ---- filters the user controls
+  def pothole_ok(self, s):
+    return s["kind"] == core.POTHOLE and (s["conf"] == 1 or (s["n"] >= self.pothole_passes and s["peak"] >= self.min_peak))
+
+  def bump_ok(self, s):
+    return s["kind"] == core.BUMP and (s["conf"] == 1 or s["n"] >= self.bump_passes)
+
+  def bump_speed(self, s):
+    own = self.store.own_speed(s)          # set by the user for this bump: before everything else, never changed here
+    v = own or self.override or s.get("v") or self.fallback
+    if not own and not self.override and self.comfort and s.get("vc"):
+      v = min(v, s["vc"])
+    return min(max(v, 8 * KPH), 40 * KPH)
+
+  def speed_from(self, s):
+    """Where bump_speed() takes its value from, in the words the review page shows."""
+    if self.store.own_speed(s):
+      return "set by you"
+    return "setting for every bump" if self.override else "learned" if s.get("v") else "default"
+
+  @staticmethod
+  def drive_id():
+    # The device clock starts at the same old date on every boot until it is synced, so the time alone can repeat.
+    return "%d-%s" % (time.time(), os.urandom(3).hex())
+
+  def wall(self):
+    """Time of day for the spot file: GPS time once there was a fix, else the device clock; never earlier than
+    the newest time already in the file."""
+    t = time.monotonic() + self.gps_clock if self.gps_clock is not None else time.time()
+    self.store.clock = max(self.store.clock, t)
+    return self.store.clock
+
+  def catch_up(self):
+    while self.requests:
+      self.trip(self.requests.popleft())
+
+  # ---- sensor thread
+  def run(self):
+    try:
+      from openpilot.cereal import messaging
+      acc = messaging.sub_sock("accelerometer", conflate=False)
+      gyr = messaging.sub_sock("gyroscope", conflate=False)
+      topics = ["gpsLocationExternal", "carState", "carControl", "selfdriveState", "radarState", "deviceState"]
+      sm = messaging.SubMaster(topics, ignore_avg_freq=topics)
+      pubs = (messaging.pub_sock(VOICE_CHANNEL), messaging.pub_sock(SLOW_CHANNEL))
+      video = None
+      if self.clips:
+        try:
+          video = messaging.sub_sock(VIDEO_TOPIC, conflate=True)
+        except Exception:
+          video = None                     # no such message on this build: no clips, everything else as usual
+      self.status = "Running"
+      try:
+        from openpilot.common.params import Params
+        if self.slow and not Params().get_bool("UseStarPilotLongitudinalPlanner"):
+          self.note = "Slowdown needs StarPilot's longitudinal planner, which is off"
+      except Exception:
+        pass
+      failures = 0
+      while True:
+        start = time.monotonic()
+        try:
+          self.catch_up()                    # only this thread starts and ends a drive while it is alive
+          sm.update(0)
+          if sm.updated["deviceState"]:
+            self.trip(bool(sm["deviceState"].started))   # also right after a worker restart mid-drive
+          gyro, accel = messaging.drain_sock(gyr), messaging.drain_sock(acc)
+          if self.driving:
+            if video is not None and not self.picture(video, messaging):
+              video = None
+            self.step(sm, gyro, accel, pubs)
+          elif self.voice_left:                # "Test voice" in Galaxy while parked
+            self.voice_left -= 1
+            pubs[0].send(VOICE.pack(time.monotonic_ns(), self.seq))
+          failures = 0
+        except Exception as error:
+          # One bad pass must not end learning and warnings for the whole boot. Whatever was being approached
+          # is dropped and the planner hook is told to forget it; the next pass starts clean.
+          failures += 1
+          self.step_errors, self.step_error = self.step_errors + 1, type(error).__name__
+          tg, self.target, self.found = self.target, None, (None, None)
+          if self.slow:
+            try:
+              pubs[1].send(SLOW.pack(time.monotonic_ns(), tg["spot"]["id"] if tg else 0, 0.0, 0.0, 0.0))
+            except Exception:
+              pass
+          if failures >= 20:
+            raise
+        time.sleep(max(0.0, (0.05 if self.driving else 0.1 if self.voice_left else 1.0) - (time.monotonic() - start)))
+    except Exception as error:           # the worker stays alive for Galaxy; driving falls back to stock
+      self.status, self.error = "Stopped", type(error).__name__
+
+  def picture(self, video, messaging):
+    """Remembers which picture the road recording is at. False ends it for this boot; nothing else is touched."""
+    try:
+      m = messaging.recv_one_or_none(video)
+      if m is not None:
+        i = getattr(m, VIDEO_TOPIC)
+        self.frame = (i.timestampEof / 1e9, int(i.segmentNum), int(i.segmentId), time.monotonic())
+      return True
+    except Exception:
+      self.frame = None
+      return False
+
+  def pointer(self, t):
+    """Where sensor time t is in the recording, or None. Never raises."""
+    try:
+      f = self.frame
+      if not self.clips or f is None or time.monotonic() - f[3] > 1.0 or not -1.0 <= f[0] - t <= 6.0:
+        return None
+      if self.route is None:
+        if self.route_tries >= 5:
+          return None
+        self.route_tries += 1
+        from openpilot.common.params import Params
+        name = Params().get("CurrentRoute")
+        name = name.decode("ascii", "replace") if isinstance(name, (bytes, bytearray)) else name
+        if not isinstance(name, str) or not ROUTE_FORM.match(name):
+          return None
+        self.route = name
+      n = f[1] * VIDEO_FRAMES + f[2] - int(round((f[0] - t) * VIDEO_FPS))
+      if n < 0 or f[1] < 0 or not 0 <= f[2] < VIDEO_FRAMES + 40:
+        return None
+      speed = min(self.recent, key=lambda r: abs(r[0] - t))[2] if self.recent else 0.0
+      return [self.route, n // VIDEO_FRAMES, n % VIDEO_FRAMES, round(float(speed), 1), int(self.wall() - max(0.0, f[0] - t))]
+    except Exception:
+      return None
+
+  def note_pass(self, spot, where):
+    if where is not None and spot is not None and spot.get("conf") != -1:
+      with self.lock:
+        self.passes[spot["id"]] = where
+        self.passes_due = True
+
+  def step(self, sm, gyro, accel, pubs):
+    if sm.updated["gpsLocationExternal"]:
+      g = sm["gpsLocationExternal"]
+      stamp = getattr(g, "unixTimestampMillis", 0) / 1000.0
+      if g.hasFix and stamp > 1.7e9:        # a real date, not an empty field
+        self.gps_clock = stamp - time.monotonic()
+      at = sm.logMonoTime["gpsLocationExternal"] / 1e9
+      usable = core.fix_ok(g.hasFix, g.horizontalAccuracy, 0.0)
+      if not usable or (self.fixes and at - self.fixes[-1][0] > 1.0):
+        self.bad_fix = at
+      y = self.yaw
+      steady = usable and g.horizontalAccuracy <= CLEAN_M and g.speed >= 5.0
+      if steady and y["prev"] is not None and 0.0 < at - y["prev"][0] <= 0.5:
+        y["num"] += y["raw"] - y["prev"][2] + y["up"] * core.sdiff(g.bearingDeg, y["prev"][1])
+        y["den"] += at - y["prev"][0]
+        if y["den"] > 120.0:                # forget slowly: the offset drifts with temperature
+          y["num"], y["den"] = y["num"] / 2.0, y["den"] / 2.0
+      if not steady or y["prev"] is None or at > y["prev"][0]:
+        y["prev"] = (at, g.bearingDeg, y["raw"]) if steady else None
+      self.fixes.append((at, g.latitude, g.longitude, g.bearingDeg, g.speed, bool(g.hasFix), g.horizontalAccuracy))
+    now = max(sm.logMonoTime["carState"], sm.logMonoTime["gpsLocationExternal"]) / 1e9
+    cs = sm["carState"]
+    v = cs.vEgo if sm.alive["carState"] else 0.0
+    for m in accel:
+      a = m.accelerometer.acceleration.v
+      if len(a) != 3:
+        continue
+      if self.layout_ok is None:
+        self.gravity[0] += a[0]; self.gravity[1] += 1
+        if self.gravity[1] >= 500:
+          self.layout_ok = abs(self.gravity[0] / self.gravity[1]) > 7.0   # gravity on x: pitch is gyro y, turning is gyro x
+          self.yaw["up"] = 1.0 if self.gravity[0] > 0 else -1.0
+      peak = self.jolt.update(m.logMonoTime / 1e9, a[0], a[1], a[2])
+      if peak is not None:
+        self.shakes.append((m.logMonoTime / 1e9, peak))
+        if peak >= LEARN_PEAK:               # every shake is learned; the strength setting only filters warnings
+          self.jolts.append((m.logMonoTime / 1e9, peak))
+    if self.layout_ok:
+      y = self.yaw
+      for m in gyro:
+        r = m.gyroscope.gyroUncalibrated.v
+        if len(r) == 3:
+          t = m.logMonoTime / 1e9
+          if y["last"] is not None and 0.0 < t - y["last"] < 0.1:
+            span = t - y["last"]
+            turn = math.degrees(r[0]) * span
+            y["raw"] += turn
+            if v < 0.05:
+              y["num"] += turn; y["den"] += span
+            if y["den"] >= 10.0:              # measured on the comma 4: heading rises when this axis is negative
+              self.heading -= y["up"] * (turn - y["num"] / y["den"] * span)
+          y["last"] = t
+          hit = self.bump.update(t, r[1])
+          if hit is not None:
+            self.bump_times.append(hit[1])
+            self.detected(core.BUMP, hit[1], hit[0])
+    # a shake that belongs to a bump is not a pothole: wait 2.5 s before deciding
+    while self.jolts and self.jolts[0][0] < now - 2.5:
+      t, peak = self.jolts.pop(0)
+      if not any(abs(t - b) < 2.0 for b in self.bump_times):
+        self.detected(core.POTHOLE, t, peak)
+    self.lookahead(sm, now, v, pubs)
+
+  def position(self, t):
+    """Position, heading, speed at sensor time t, advanced for GPS lag, and whether the fix is clean (good accuracy,
+    not just after a dropout). None without a trustworthy fix."""
+    fix = None
+    for f in reversed(self.fixes):
+      fix = f
+      if f[0] <= t:
+        break
+    if fix is None or not core.fix_ok(fix[5], fix[6], abs(t - fix[0])) or fix[4] < 3.0:
+      return None
+    lat, lon = core.advance(fix[1], fix[2], fix[3], fix[4] * (t - fix[0] + core.GPS_LAG_S))
+    return lat, lon, fix[3], fix[4], fix[6] <= CLEAN_M and fix[0] - self.bad_fix >= CLEAN_S
+
+  def odo_at(self, t):
+    """Odometer reading at sensor time t."""
+    for when, odo, v, _, _ in reversed(self.recent):
+      if when <= t:
+        return odo + v * min(t - when, 0.5)
+    return self.recent[0][1] if self.recent else self.odo
+
+  def approach_path(self, t, at=None):
+    """Where the car was 50, 100 ... 250 m before sensor time t, from the breadcrumb trail. Only breadcrumbs with a
+    clean position are used: a point recorded just after a GPS dropout can lie a lane or more beside the road."""
+    if not self.trail:
+      return None
+    if at is None:
+      at = self.trail[-1][1] - self.trail[-1][5] * max(0.0, self.trail[-1][0] - t)   # odometer at the event
+    clean = [c for c in self.trail if c[6]]
+    if not clean:
+      return None
+    path = []
+    used = set()
+    for back in (50, 100, 150, 200, 250):
+      # the clean breadcrumb nearest to this distance; up to 20 m off is better than no point at all there
+      crumb = min(clean, key=lambda c: abs(c[1] - (at - back)))
+      if abs(crumb[1] - (at - back)) <= 20.0 and crumb[1] not in used and at - crumb[1] >= 25.0:
+        used.add(crumb[1])
+        path.append([round(at - crumb[1]), round(crumb[2], 6), round(crumb[3], 6), round(crumb[4])])
+    return path or None
+
+  def detected(self, kind, t, strength):
+    if not self.learn:
+      return
+    p = self.position(t)
+    event = dict(t=t, strength=strength, spot=None, speed=None, timed=False, held=None) if kind == core.BUMP else None
+    if p is None:
+      # A bump crossed at walking pace has no trustworthy GPS heading. Keep it until the car is back at speed:
+      # the place is then worked out between the last good position before it and the first one after it.
+      before = next((c for c in reversed(self.trail) if c[0] <= t), None)
+      if event is None or before is None:
+        return
+      odo = self.odo_at(t)
+      if not (0.0 <= odo - before[1] <= SLOW_REACH_M and t - before[0] <= SLOW_WAIT_S):
+        return
+      event["held"] = dict(before=before, odo=odo, path=self.approach_path(t, odo), where=self.pointer(t))
+      self.events.append(event)
+      del self.events[:-4]
+      after = next((c for c in self.trail if c[0] > t), None)
+      if after is not None:
+        self.settle(event, after)
+      return
+    spot = self.learned(kind, p[0], p[1], p[2], strength, self.approach_path(t))
+    if self.clips:
+      self.note_pass(spot, self.pointer(t))
+    if event is not None and spot is not None:
+      event["spot"] = spot
+      self.events.append(event)
+      del self.events[:-4]
+
+  def learned(self, kind, lat, lon, hdg, strength, path):
+    try:
+      with self.lock:
+        if self.home_zone and self.store.in_zone(lat, lon, ZONE_M):
+          return None
+        spot = self.store.observe(kind, lat, lon, hdg, strength, self.drive, now=self.wall(), path=path)
+    except Exception:
+      self.learn_errors += 1               # a fault while learning must never stop warnings and slowdowns
+      return None
+    self.stats["bumps" if kind == core.BUMP else "potholes"] += 1
+    return spot
+
+  def settle(self, event, after):
+    """A held bump and the first good position after it. It is stored only if the car went straight on:
+    same heading, no sideways step, and as far as the odometer says. A turn or a parking move is dropped."""
+    held, event["held"] = event["held"], None
+    before = held["before"]
+    total = after[1] - before[1]
+    if total < 1.0 or after[1] - held["odo"] > SLOW_REACH_M:
+      return
+    along, across = core.along_across(before[2], before[3], before[4], after[2], after[3])
+    if core.bdiff(after[4], before[4]) > 20.0 or abs(across) > 6.0 or abs(along - total) > max(6.0, 0.25 * total):
+      return
+    part = min(1.0, max(0.0, (held["odo"] - before[1]) / total))
+    event["spot"] = self.learned(core.BUMP, before[2] + part * (after[2] - before[2]), before[3] + part * (after[3] - before[3]),
+                                 before[4], event["strength"], held["path"])
+    self.note_pass(event["spot"], held.get("where"))
+
+  def follow_up(self, now):
+    """Finish the bumps just felt: the driver's passing speed (slowest from 2 s before to 1 s after, only when the
+    driver set the speed all that time and no car was close ahead), and held bumps that ran out of road or time."""
+    keep = []
+    for e in self.events:
+      if not e["timed"] and now >= e["t"] + 1.0:
+        e["timed"] = True
+        window = [r for r in self.recent if e["t"] - 2.0 <= r[0] <= e["t"] + 1.0]
+        if window and not any(r[3] or r[4] for r in window):
+          e["speed"] = min(r[2] for r in window)
+      if e["held"] is not None and (self.odo - e["held"]["odo"] > SLOW_REACH_M + 5.0 or now - e["t"] > SLOW_WAIT_S):
+        continue                           # never came back to speed on a straight line: not stored
+      if e["timed"] and e["held"] is None:
+        spot = e["spot"]
+        if e["speed"] is not None and spot is not None and spot["kind"] == core.BUMP and spot["conf"] != -1:
+          with self.lock:
+            self.store.manual_speed(spot, e["speed"])
+        continue
+      keep.append(e)
+    self.events = keep
+
+  def lookahead(self, sm, now, v, pubs):
+    p = self.position(now)
+    mono = time.monotonic_ns()
+    dt = min(1.0, max(0.0, now - self.last_now)) if self.last_now else 0.0
+    self.last_now = now
+    self.odo += v * dt
+    cs, lead = sm["carState"], sm["radarState"].leadOne
+    self.recent.append((now, self.odo, v, bool(sm["selfdriveState"].enabled and sm["carControl"].longActive
+                                              and not cs.gasPressed and not cs.brakePressed),
+                        bool(lead.present and lead.dRel < 25.0)))
+    if self.events:
+      self.follow_up(now)
+    pothole = bump = None
+    # The store is searched when a new GPS position came in, 5 times a second at most. In between, the last
+    # result is carried forward by the distance driven; the bump being approached is still tracked every step.
+    search = p is not None and (now - self.searched >= 0.2 or now < self.searched)
+    if not search and p is not None:
+      pothole, bump = ((x[0] - v * dt, x[1]) if x else None for x in self.found)
+      self.found = (pothole, bump)
+    if p is not None:
+      if not self.started:
+        self.started = True
+        # After a late first fix the car is already somewhere on the road: no start zone there.
+        if self.home_zone and self.odo - self.trip_odo < START_ZONE_M:
+          with self.lock:
+            self.store.add_zone(p[0], p[1], ZONE_M)
+      if not self.trail or self.odo - self.trail[-1][1] >= 5.0:
+        self.trail.append((now, self.odo, p[0], p[1], p[2], v, p[4]))
+        for e in self.events:
+          if e["held"] is not None and e["t"] < now:
+            self.settle(e, self.trail[-1])
+      if search:
+        self.searched = now
+        # look far enough for the chosen braking strength (the store search reaches about 250 m)
+        reach = (v * v - (8 * KPH) ** 2) / (2.0 * self.braking) + 5.0 + 2.0 * v
+        # not the bump being approached (it is tracked below), nor one that was just driven over
+        self.done = {k: x for k, x in self.done.items() if now - x[0] < 30.0 and self.odo - x[1] < 30.0}
+        skip = set(self.done)
+        if self.target is not None:
+          skip.add(self.target["spot"]["id"])
+        with self.lock:
+          pothole, bump = core.ahead_both(self.store, p[0], p[1], p[2], v, self.pothole_ok, self.bump_ok,
+                                          bump_horizon=min(250.0, max(150.0, reach)), skip=skip)
+        self.found = (pothole, bump)
+    else:
+      self.found = (None, None)
+    # voice: once per spot per pass
+    if self.voice and pothole and 5.0 < pothole[0] <= self.warn_s * v and now - self.announced.get(pothole[1]["id"], -1e9) > 60.0:
+      self.announced[pothole[1]["id"]] = now
+      self.seq += 1
+      self.voice_left = 4
+      self.stats["warned"] += 1
+    if self.voice_left:
+      self.voice_left -= 1
+      pubs[0].send(VOICE.pack(mono, self.seq))   # repeated so a busy soundd still sees it in time
+    # bump being approached
+    tg = self.target
+    if bump and (bump[1]["id"] in self.done or (tg is not None and bump[1] is tg["spot"])):
+      bump = None                          # carried over from before the last search
+    if tg is None and bump:
+      tg = self.target = self.new_target(bump, now, p)
+      bump = None
+    if tg is not None:
+      spot, d = tg["spot"], None
+      unknown = False
+      if p is not None:
+        d, way = core.match(spot, p[0], p[1], p[2])
+        if d is None:
+          # A bump is only found within 4 m of its learned approach. Once it is being approached, twice that
+          # is still the same road: another lane than on the day it was learned, or GPS a few metres off after
+          # a dropout. (Until 0.2.0 this was allowed for 6 s only; a drive in the other lane then lost the bump.)
+          d, way = core.match(spot, p[0], p[1], p[2], core.HOLD_SIDE_M)
+          if d is not None:
+            tg["loose"] += dt
+        if d is not None:
+          tg["way"] = way if way is not None and way >= 0 else tg["way"]
+      tg["d"] -= v * dt                    # the car's own speed carries the distance between positions
+      if d is None and p is not None and not core.known(spot, tg["d"], tg["way"]):
+        # Nothing was stored for this stretch of the approach (GPS was poor there when it was learned), so the
+        # position cannot say "not our road". Carry on by the car's own distance while the car still heads the
+        # way the learned approach does and the spot is not farther away than it should be; bounded in metres.
+        expect = tg["hdg"] + core.road_turn(spot, tg["at"], tg["d"], tg["hdg"])
+        straight = math.hypot(*core.offset_m(p[0], p[1], spot["lat"], spot["lon"]))
+        unknown = core.bdiff(p[2], expect) <= TURN_DEG and straight <= tg["d"] + 25.0 and tg["gap_m"] <= GAP_M
+      if d is not None:
+        # a clean position sets the distance; a doubtful one only pulls it slowly
+        tg["d"] = d if p[4] else tg["d"] + (d - tg["d"]) * min(1.0, dt / 5.0)
+        tg.update(seen=now, off=0.0, blind=0.0, blind_m=0.0, gap_m=0.0, at=tg["d"], hdg=p[2], heading=self.heading)
+      elif unknown:
+        tg["gap_m"] += v * dt
+        tg["seen"] = now
+      elif p is not None:
+        tg["off"] += dt if p[4] else dt / 3.0   # a usable position that is not on the approach: not our road
+      else:
+        # No usable position (GPS dropout, or crawling without a GPS heading) says nothing about the road.
+        tg["blind_m"] += v * dt
+        if v >= 3.0:
+          tg["blind"] += dt
+      # Without a position the gyro still shows a turn-off: compare how far the car turned with how far the
+      # learned approach turns over the same stretch.
+      turned = d is None and self.yaw["den"] >= 10.0 and abs(core.sdiff(self.heading - tg["heading"], core.road_turn(spot, tg["at"], tg["d"], tg["hdg"]))) > TURN_DEG
+      # The pitch sensor felt the car go up and come down again near the expected place: the bump is behind
+      # us, so let go now instead of waiting for GPS to say so.
+      felt = [b for b in self.bump_times if b > tg["start"] and 0.0 <= now - b < 3.0]
+      cleared = tg["d"] < 12.0 and bool(felt)
+      if cleared:
+        tg["felt"] = felt[-1]
+      passed = cleared or tg["d"] < -15.0
+      if (passed or turned or tg["off"] > 1.0 or tg["blind"] > BLIND_S or tg["blind_m"] > BLIND_M
+          or now - tg["seen"] > 30.0):
+        if passed:
+          self.done[spot["id"]] = (now, self.odo)
+        elif tg["go"]:
+          self.resume = (now, tg)
+        nxt = tg["next"]
+        if nxt is not None and nxt["go"] and tg["d"] + nxt["gap"] > 0.0:
+          self.promote = (now, nxt["spot"]["id"])
+        self.finish_pass(tg, now)
+        if self.slow:
+          pubs[1].send(SLOW.pack(mono, spot["id"], 0.0, 0.0, 0.0))  # cancel: the hook forgets this bump now
+        tg = self.target = None
+      else:
+        # the bump after this one, so that two bumps close together are slowed for as one stretch
+        nxt = tg["next"]
+        if p is not None:
+          if bump:
+            if nxt is None or nxt["spot"] is not bump[1]:
+              nxt = tg["next"] = dict(spot=bump[1], gap=0.0, go=False, miss=0.0)
+            # two bumps close together: the straight distance between them is steadier than two GPS distances
+            apart = math.hypot(*core.offset_m(spot["lat"], spot["lon"], bump[1]["lat"], bump[1]["lon"]))
+            nxt["gap"], nxt["miss"] = apart if apart < 120.0 and bump[0] > tg["d"] else bump[0] - tg["d"], 0.0
+          elif nxt is not None:
+            nxt["miss"] += dt
+            if nxt["miss"] > 3.0:
+              tg["next"] = None
+        self.approach(sm, tg, v, mono, pubs)
+    nearest = min([x for x in (pothole, (tg["d"], tg["spot"]) if tg and tg["d"] > 0 else bump) if x], key=lambda x: x[0], default=None)
+    self.road = "" if nearest is None else "%s %d m" % ("Bump" if nearest[1]["kind"] == core.BUMP else "Pothole", round(nearest[0] / 10) * 10)
+
+  def new_target(self, bump, now, p):
+    tg = dict(spot=bump[1], d=bump[0], gap=0.0, seen=now, start=now, loose=0.0, off=0.0, blind=0.0, blind_m=0.0, way=None, gap_m=0.0,
+              at=bump[0], hdg=p[2], heading=self.heading, refused=False, acting=False, go=False, easy=False,
+              sent=False, counted=False, vmin=None, system=True, lead=False, felt=None, next=None)
+    old, self.resume = self.resume, None
+    if old is not None and old[1]["spot"] is bump[1] and 0.0 <= now - old[0] <= RESUME_S:
+      # lost while the car was slowing for it and found again: the same approach goes on
+      tg.update({k: old[1][k] for k in ("start", "counted", "vmin", "system", "lead")}, easy=True)
+    first, self.promote = self.promote, None
+    if first is not None and first[1] == bump[1]["id"] and 0.0 <= now - first[0] <= RESUME_S:
+      tg["easy"] = True                    # the car was already slowing for it as the second bump
+    return tg
+
+  def approach(self, sm, tg, v, mono, pubs):
+    cs, d = sm["carState"], tg["d"]
+    acting = bool(sm["selfdriveState"].enabled and sm["carControl"].longActive and not cs.gasPressed and not cs.brakePressed)
+    was, tg["acting"] = tg["acting"], acting
+    if d < 40.0:
+      if not acting:
+        tg["system"] = False               # the driver set the speed on this pass
+      lead = sm["radarState"].leadOne
+      if lead.present and lead.dRel < 25.0:
+        tg["lead"] = True
+    if abs(d) < 15.0:
+      tg["vmin"] = v if tg["vmin"] is None else min(tg["vmin"], v)
+    if not self.slow:
+      return
+    cancel = SLOW.pack(mono, tg["spot"]["id"], 0.0, 0.0, 0.0)
+    nxt = tg["next"]
+    if not acting:
+      if was or tg["sent"]:
+        pubs[1].send(cancel)               # the driver took over: nothing old may be used when they let go again
+      tg["go"] = tg["easy"] = tg["sent"] = False
+      if nxt is not None:
+        nxt["go"] = False
+      return                               # packets are sent only while the system is the one driving
+    # Slowing for a bump starts only when the braking it needs is within the chosen strength (with half as much
+    # again as reserve); until then the bump is left to the driver. This is checked on every step, so a bump that
+    # was too close at first sight is still slowed for once the car is slower. A bump the car was already slowing
+    # for when GPS lost it gets a wider limit once, at the moment it is found again.
+    limit = (2.5 if tg["easy"] else 1.5) * self.braking
+    tg["easy"] = False
+    best = None
+    for c in (tg, nxt):
+      if c is None:
+        continue
+      dc = d + c["gap"]
+      if c is nxt and dc <= 0.0:
+        continue
+      v_bump = self.bump_speed(c["spot"])
+      if not c["go"]:
+        need = (v * v - v_bump * v_bump) / (2.0 * max(dc - 5.0, 1.0))
+        if need <= limit:
+          # A late start brakes steadily at what it needs (the hook accepts up to 0.9 m/s2), instead of asking
+          # for the gentler ramp that already lies below the car's speed.
+          c["go"], c["brake"] = True, min(0.9, max(self.braking, need))
+      if c["go"]:
+        ramp = core.ramp_speed(v_bump, dc, c["brake"])
+        if c is tg and not tg["counted"] and ramp < v + 1.0:
+          tg["counted"] = True             # counted as a slowdown only once the limit really reaches the car's speed
+          self.stats["slowed"] += 1
+        if best is None or ramp < best[0]:
+          best = (ramp, c["spot"]["id"], dc, v_bump, c["brake"])
+    if tg["go"] == tg["refused"]:          # the card counts a bump as refused only while the car is not slowing for it
+      tg["refused"] = not tg["go"]
+      self.stats["refused"] += 1 if tg["refused"] else -1
+    if best is None:
+      if tg["sent"]:
+        pubs[1].send(cancel)
+        tg["sent"] = False
+      return
+    tg["sent"] = True
+    pubs[1].send(SLOW.pack(mono, best[1], best[2], best[3], best[4]))   # the lower of the two limits
+
+  def finish_pass(self, tg, now):
+    if tg["d"] >= 12.0 or tg["vmin"] is None or tg["lead"]:
+      return
+    with self.lock:
+      spot = tg["spot"]
+      if not tg["system"]:
+        self.store.manual_speed(spot, tg["vmin"])      # the driver set the speed: remember it
+      elif self.comfort and tg["counted"] and not self.override and not self.store.own_speed(spot) and tg.get("felt") is not None:
+        # The car drove it. If it shook harder than the chosen comfort level, take this bump 10% slower next
+        # time, but never below 70% of the driver's own speed (or of the fallback) and never below 10 km/h.
+        shake = max((p for t, p in self.shakes if abs(t - tg["felt"]) <= 1.5), default=0.0)
+        if shake >= self.comfort:
+          floor = max(10 * KPH, 0.7 * (spot.get("v") or self.fallback))
+          self.store.comfort_speed(spot, max(floor, tg["vmin"] * 0.9))
+          self.stats["harsh"] = self.stats.get("harsh", 0) + 1
+
+  def save(self):
+    """Never raises. After a failure the spots stay in memory and report() tries again later."""
+    try:
+      ok = self.store.save(self.wall())
+    except Exception:
+      ok = False
+    self.saved_at = time.monotonic()
+    self.save_errors = 0 if ok else self.save_errors + 1
+    return ok
+
+  # ---- called from handle()
+  def trip(self, driving):
+    if driving and not self.driving:
+      self.drive, self.started, self.trip_odo = self.drive_id(), False, self.odo
+      self.stats = dict(bumps=0, potholes=0, warned=0, slowed=0, refused=0)
+      # nothing from the previous drive may leak into this one
+      self.fixes.clear(); self.trail.clear(); self.bump_times.clear(); self.shakes.clear()
+      self.jolts, self.announced, self.target, self.last_now = [], {}, None, 0.0
+      self.searched, self.found, self.done = 0.0, (None, None), {}
+      self.recent.clear()
+      self.events = []
+      self.bad_fix, self.heading, self.resume, self.promote = -1e9, 0.0, None, None
+      self.frame, self.route, self.route_tries = None, None, 0
+      self.yaw.update(raw=0.0, num=0.0, den=0.0, prev=None, last=None)
+    if not driving and self.driving:
+      last = self.fixes[-1] if self.fixes else None
+      with self.lock:
+        if self.home_zone and last and last[5]:
+          self.store.add_zone(last[1], last[2], ZONE_M)
+        self.save()
+      self.export_due = True
+      self.fixes.clear()
+      self.trail.clear()
+      self.target, self.road, self.events = None, "", []
+    self.driving = driving
+
+  # ---- exchange with the map package (parked only, called from report())
+  def shared_ok(self):
+    """The storage folder must be a real folder of this user that nobody else can enter."""
+    try:
+      st = os.lstat(self.shared)
+      return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+    except (OSError, TypeError):
+      return False
+
+  def export(self):
+    """The list the map shows: only what the review page lists too. Written whole, then moved into place."""
+    self.export_due = False
+    try:
+      os.makedirs(self.shared, mode=0o700, exist_ok=True)   # ZeroG creates it only when its own save is used
+    except OSError:
+      pass
+    if not self.shared_ok():
+      return
+    rows = [[s["id"], s["kind"], s["lat"], s["lon"], s["hdg"], s["n"], s["conf"], s["peak"],
+             round(self.bump_speed(s) / KPH) if s["kind"] == core.BUMP else 0, int(s.get("t", 0))] for s in self.listed()]
+    path = os.path.join(self.shared, EXPORT_NAME)
+    try:
+      fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+      with os.fdopen(fd, "w") as f:
+        # own: bumps with a speed set by the user -> the speed learned underneath (0 = none yet); fresh: bumps
+        # that have neither and use the default
+        own = {str(s["id"]): round(min(max(s.get("v") or 0.0, 0.0), 40 * KPH) / KPH) for s in self.listed()
+               if s["kind"] == core.BUMP and self.store.own_speed(s)}
+        fresh = [s["id"] for s in self.listed() if s["kind"] == core.BUMP and not self.store.own_speed(s) and not s.get("v")]
+        json.dump({"version": 1, "time": int(self.wall()), "override": round(self.override / KPH), "spots": rows,
+                   "own": own, "fresh": fresh}, f, separators=(",", ":"))
+      os.replace(path + ".tmp", path)
+    except (OSError, ValueError, TypeError):
+      self.export_due = True               # tried again on a later call
+
+  def passes_out(self):
+    """Hands the new passes to the clips worker: merged into its file, spots that are gone dropped."""
+    if not self.shared_ok():
+      try:
+        os.makedirs(self.shared, mode=0o700, exist_ok=True)
+      except OSError:
+        pass
+      if not self.shared_ok():
+        return
+    path = os.path.join(self.shared, PASSES_NAME)
+    known = {}
+    try:
+      fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+      with os.fdopen(fd) as f:
+        st = os.fstat(f.fileno())
+        if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_size <= 1 << 20:
+          data = json.load(f)
+          if isinstance(data, dict) and data.get("version") == 1 and isinstance(data.get("passes"), dict):
+            known = data["passes"]
+    except (OSError, ValueError, TypeError, RecursionError):
+      known = {}
+    alive = {str(s["id"]) for s in self.store.spots if s["conf"] != -1}
+    rows = {}
+    for key, row in list(known.items()) + [(str(k), v) for k, v in self.passes.items()]:
+      if (key in alive and isinstance(row, list) and len(row) == 5 and isinstance(row[0], str) and ROUTE_FORM.match(row[0])
+          and all(type(x) in (int, float) for x in row[1:])):
+        rows[key] = row
+    try:
+      fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+      with os.fdopen(fd, "w") as f:
+        json.dump({"version": 1, "passes": rows}, f, separators=(",", ":"))
+      os.replace(path + ".tmp", path)
+      self.passes, self.passes_due = {}, False
+    except (OSError, ValueError, TypeError):
+      pass                                 # tried again on a later call
+
+  def clips_state(self):
+    """One line for the card from the clips worker's own file. Read at most every 20 s."""
+    if time.monotonic() - self.clip_read < 20.0:
+      return
+    self.clip_read, self.clip_text = time.monotonic(), "Nothing yet. Clips are cut while parked."
+    try:
+      fd = os.open(os.path.join(self.shared, CLIPS_NAME), os.O_RDONLY | os.O_NOFOLLOW)
+      with os.fdopen(fd) as f:
+        st = os.fstat(f.fileno())
+        if not (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_size <= 1 << 20):
+          return
+        data = json.load(f)
+      clips = data["clips"]
+      size = sum(int(c[0]) for c in clips.values())
+      note = data.get("note", "")
+      self.clip_text = ("%d clips, %.1f MB" % (len(clips), size / 1e6)) + ((". " + str(note)[:70]) if note else "")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError):
+      pass
+
+  def requests_in(self):
+    """Edit requests from the map: taken out of the way first, read with every field checked, then deleted.
+    Anything unexpected is dropped; nothing in the file is used as a name or a path."""
+    path = os.path.join(self.shared, REQUESTS_NAME)
+    if not os.path.lexists(path) or not self.shared_ok():
+      return
+    taken = path + ".applying"
+    rows = []
+    try:
+      os.replace(path, taken)
+      fd = os.open(taken, os.O_RDONLY | os.O_NOFOLLOW)
+      with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_size <= 16384:
+          data = json.loads(f.read(16385))
+          if type(data) is dict and data.get("version") == 1 and type(data.get("requests")) is list:
+            rows = data["requests"][:50]
+    except (OSError, ValueError):
+      self.requests_bad += 1
+    finally:
+      for remove in (os.unlink, os.rmdir):   # whatever it was, it must not stay in the way of the next file
+        try:
+          remove(taken)
+          break
+        except OSError:
+          pass
+    by_id = {s["id"]: s for s in self.listed()}
+    changed = False
+    for r in rows:
+      if type(r) is not dict or type(r.get("id")) is not int or r.get("action") not in REQUEST_ACTIONS:
+        self.requests_bad += 1
+        continue
+      s, name = by_id.get(r["id"]), r["action"]
+      if s is None:
+        self.requests_bad += 1
+        continue
+      if name == "speed":
+        kph = r.get("kph")
+        if type(kph) is not int or not (kph == 0 or 8 <= kph <= 40) or s["kind"] != core.BUMP:
+          self.requests_bad += 1
+          continue
+        self.store.set_speed(s, kph)                   # 0 = back to the speed the package learns
+      elif name == "confirm":
+        s["conf"] = 1
+      elif name == "delete":
+        s["conf"] = -1                     # kept as a marker so it is not learned again
+      else:
+        s["kind"], s["conf"] = (core.BUMP if name == "as_bump" else core.POTHOLE), 1
+      changed = True
+      self.requests_done += 1
+    if changed:
+      self.store.dirty = True
+      self.save()
+    self.export_due = True
+
+  def listed(self):
+    return sorted((s for s in self.store.spots if s["conf"] != -1 and (s["n"] >= 2 or s["conf"] == 1 or s["kind"] == core.BUMP)),
+                  key=lambda s: s.get("t", 0), reverse=True)
+
+  def action(self, name):
+    if name == "test_voice":
+      if self.voice and not self.driving:
+        self.seq += 1
+        self.voice_left = 4
+      return
+    with self.lock:
+      spots = self.listed()
+      if not spots:
+        return
+      self.review %= len(spots)
+      s = spots[self.review]
+      if name == "next":
+        self.review = (self.review + 1) % len(spots)
+      elif name == "prev":
+        self.review = (self.review - 1) % len(spots)
+      elif name == "confirm":
+        s["conf"] = 1
+      elif name in ("as_bump", "as_pothole", "other_kind"):
+        if name == "other_kind":           # one button for both since 0.4.0 (a package may show 16 cards)
+          name = "as_pothole" if s["kind"] == core.BUMP else "as_bump"
+        s["kind"], s["conf"] = (core.BUMP if name == "as_bump" else core.POTHOLE), 1
+      elif name == "delete":
+        s["conf"] = -1                     # kept as a marker so it is not learned again
+      elif name in ("slower", "faster", "learned_speed"):
+        if s["kind"] != core.BUMP or (name == "learned_speed" and not self.store.own_speed(s)):
+          return
+        now = round(self.bump_speed(s) / KPH)
+        self.store.set_speed(s, 0 if name == "learned_speed" else min(max(now + (SPEED_STEP if name == "faster" else -SPEED_STEP), 8), 40))
+      else:
+        return
+      if name not in ("next", "prev"):
+        self.store.dirty = True
+        self.save()
+        self.export_due = True
+
+  def report(self):
+    with self.lock:
+      if self.store.dirty and time.monotonic() - self.saved_at > (30 if not self.driving else 300):
+        self.save()
+      if not self.driving and self.shared:
+        try:
+          self.requests_in()
+          if self.export_due:
+            self.export()
+          if self.clips:
+            if self.passes_due:
+              self.passes_out()
+            self.clips_state()
+        except Exception:
+          self.faults += 1                 # the exchange with the map must never disturb this package
+          self.export_due = False
+      spots = self.listed()
+      bumps = sum(s["kind"] == core.BUMP for s in spots)
+      out = dict(status=self.status if not self.error else "Stopped (%s)" % self.error,
+                 counts="%d speed bumps, %d potholes" % (bumps, len(spots) - bumps),
+                 last="%d bumps, %d potholes felt; %d warnings, %d slowdowns, %d refused" % (
+                   self.stats["bumps"], self.stats["potholes"], self.stats["warned"], self.stats["slowed"], self.stats["refused"]),
+                 road=self.road, review="No spots yet", detail="", clips=self.clip_text)
+      if self.layout_ok is False:
+        out["status"] = "Sensor layout not supported: bumps are not detected"
+      elif self.note and not self.error:
+        out["status"] = self.note
+      elif self.save_errors and not self.error:
+        out["status"] = "Running; saving failed (%d tries), spots are kept in memory" % self.save_errors
+      elif self.learn_errors and not self.error:
+        out["status"] = "Running; learning failed %d times" % self.learn_errors
+      elif self.step_errors and not self.error:
+        out["status"] = "Running; %d sensor errors (%s)" % (self.step_errors, self.step_error)
+      elif self.faults and not self.error:
+        out["status"] = "Running; %d internal errors" % self.faults
+      if spots:
+        self.review %= len(spots)
+        s = spots[self.review]
+        kind = "Speed bump" if s["kind"] == core.BUMP else "Pothole"
+        out["review"] = "%d of %d: %s, %s" % (self.review + 1, len(spots), kind, "confirmed" if s["conf"] == 1 else "learned")
+        age = max(0.0, self.wall() - s["t"]) / 86400 if s.get("t") else None
+        parts = ["%d drives" % s["n"], "strength %.1f" % s["peak"]]
+        if s["kind"] == core.BUMP:
+          parts.append("passes at %d km/h (%s)" % (round(self.bump_speed(s) / KPH), self.speed_from(s)))
+        if age is not None:
+          parts.append("seen %d d ago" % age)
+        parts.append("heading %s" % "N NE E SE S SW W NW".split()[int((s["hdg"] + 22.5) // 45) % 8])
+        out["detail"] = ", ".join(parts)[:120]
+    return out
+
+
+def _clean(out):
+  """ZeroG ends the worker when a returned field is too long or not printable."""
+  for key, value in out.items():
+    if isinstance(value, str):
+      out[key] = "".join(c if c.isprintable() else " " for c in value)[:120]
+  return out
+
+
+def handle(event, data, context):
+  """Nothing may be raised from here: ZeroG ends the worker on the first exception and only starts it again
+  after a reboot."""
+  global RUNTIME
+  try:
+    if RUNTIME is None:
+      RUNTIME = Runtime(context)
+  except Exception as error:
+    return {"status": "Stopped (%s at start)" % type(error).__name__}
+  rt = RUNTIME
+  try:
+    if event in ("onroad", "offroad"):
+      rt.requests.append(event == "onroad")
+    elif event == "action":
+      rt.action(str(data.get("id", "")))
+    if not rt.thread.is_alive():
+      rt.catch_up()                        # no sensor thread: apply it here, so the end of a drive is still saved
+  except Exception:
+    rt.faults += 1
+  try:
+    return _clean(rt.report())
+  except Exception as error:
+    rt.faults += 1
+    return {"status": "Running; card failed (%s)" % type(error).__name__}

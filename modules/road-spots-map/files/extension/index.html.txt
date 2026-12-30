@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="origin">
+<title>Road Spots</title>
+<link rel="stylesheet" href="/leaflet.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Road Spots</h1>
+  <p id="summary">Loading…</p>
+</header>
+<nav id="filters" aria-label="Filters">
+  <button type="button" data-filter="b" aria-pressed="true">Speed bumps</button>
+  <button type="button" data-filter="p" aria-pressed="true">Potholes</button>
+  <button type="button" data-filter="confirmed" aria-pressed="false">Confirmed only</button>
+  <button type="button" id="reload">Reload</button>
+</nav>
+<p id="notice" hidden></p>
+<div id="map" role="application" aria-label="Map of the learned spots"></div>
+<p class="small">Map pictures come from OpenStreetMap, which sees the area you look at. Without internet the list below still works.</p>
+<main>
+  <ol id="list"></ol>
+  <button type="button" id="more" hidden>Show more</button>
+</main>
+<p id="toast" role="status" hidden></p>
+<script src="/leaflet.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
