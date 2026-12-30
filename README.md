@@ -52,4 +52,4 @@ See the [change list](CHANGELOG.md). Road Spots is an independent package, not m
 
 ## Licence
 
-Road Spots is under the [MIT licence](LICENSE). The ZeroG tools in this repository are by [firestar5683](https://github.com/firestar5683/ZeroG) and are not covered by it.
+Road Spots is under the [MIT licence](LICENSE). The ZeroG tools in this repository (`catalog.py`, `zerog.py`, `studio.py`, `studio.html`, `HOWTO.md`, `ZEROG_AGENT.md` and `tests`) are by [firestar5683](https://github.com/firestar5683/ZeroG) and are not covered by it.
