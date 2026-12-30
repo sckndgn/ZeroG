@@ -1,3 +1,5 @@
+
+
 # Road Spots
 
 A small hobby add-on that helps a comma with StarPilot remember speed bumps and potholes. After you drive over a speed bump once, it tries to slow the car down for it next time. After it feels the same pothole on two drives, a voice says "Pothole ahead" before the next one.
@@ -6,9 +8,9 @@ A small hobby add-on that helps a comma with StarPilot remember speed bumps and 
 >
 > **Not released yet.** The package files will be added here after more road tests.
 
-[![Watch the Road Spots film](docs/videos/play.jpg)](https://github.com/sckndgn/ZeroG/raw/main/docs/videos/road-spots-small.mp4)
+https://github.com/user-attachments/assets/8e3beeeb-c394-4c6e-9b88-1b90dd2a758b
 
-*Click the picture to download the film (3 and a half minutes, 9 MB). There is also a [full-quality version](https://github.com/sckndgn/ZeroG/raw/main/docs/videos/road-spots.mp4) (28 MB).*
+*The film takes 3 and a half minutes. There is also a [full-quality version to download](https://github.com/sckndgn/ZeroG/raw/main/docs/videos/road-spots.mp4) (28 MB).*
 
 ## Why
 
