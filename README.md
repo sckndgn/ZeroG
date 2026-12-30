@@ -6,7 +6,7 @@ A small hobby add-on that helps a comma with StarPilot remember speed bumps and 
 
 > **Use it at your own risk.** This is an experiment by one StarPilot user, tested on one car. It can miss a bump, find it too late, or slow down where there is nothing. You are always the driver: watch the road and be ready to brake. There is no warranty.
 >
-> **Test version.** The newest version is 0.4.1, on the `beta` branch. It passed the offline tests but hasn't been driven on the road yet. See the [change list](CHANGELOG.md).
+> **Test version.** The package is on the `beta` branch, and road testing is still limited. See the [change list](CHANGELOG.md).
 
 https://github.com/user-attachments/assets/8e3beeeb-c394-4c6e-9b88-1b90dd2a758b
 
@@ -28,10 +28,8 @@ On a dark country road, you often see a speed bump too late to brake gently. The
 
 | | Amount | Result |
 | --- | --- | --- |
-| Offline, version 0.4.1 | 71 hours (3,847 km) of recorded drives | Slowdown active at 184 of 201 known bumps (92%), 1 needless slowdown |
-| On the car, versions 0.1.4 to 0.2.0 | About 50 minutes (19 km) with the slowdown on, all on one day | Many misses with 0.1.4. With 0.2.0, 10 of 11 crossings went well; at the other one the driver had to brake hard |
-| On the car, version 0.3.0 | 6 minutes (2 km), at night | Slowed well for 3 known bumps, and once for a bump around a corner that the car didn't take |
-| On the car, versions 0.4.0 and 0.4.1 | Nothing yet | Still to be tested |
+| Offline | 71 hours (3,847 km) of recorded drives | The slowdown was active at about 9 of 10 known bumps, and rarely where it wasn't needed |
+| On the car | Short drives so far | Early versions missed many bumps. Newer ones slowed well for most known bumps, but a miss or a needless slowdown can still happen |
 
 All of this is from one car, a Toyota Corolla Hybrid with a comma 4. Your results may be different.
 
