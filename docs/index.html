@@ -31,7 +31,7 @@ nav div{display:flex;gap:24px;max-width:1120px;margin:auto}nav a{flex:none;color
 .alt{background:var(--panel)}
 table{border-collapse:collapse;width:100%;font-size:16px}th,td{text-align:start;vertical-align:top;padding:11px 16px 11px 0;border-bottom:1px solid var(--line)}thead th{border-bottom:2px solid var(--ink)}td:first-child{font-weight:600}
 ol,ul{padding-inline-start:1.3em;margin:0 0 14px}li{margin-bottom:8px}code{font:15px ui-monospace,Consolas,monospace;background:var(--panel);padding:2px 5px;border-radius:4px;overflow-wrap:anywhere}
-.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:20px 36px;margin:0 0 18px}.figs b{display:block;font-size:42px;line-height:1.1;font-weight:800}.figs span{display:block}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:20px 36px;margin:0 0 18px}.figs b{display:block;font-size:42px;line-height:1.1;font-weight:800}.figs span{display:block}figure{margin:0}video{display:block;width:100%;height:auto;border-radius:10px;background:#101418}figcaption{margin-top:10px;max-width:68ch;color:var(--soft);font-size:16px}
 footer{background:var(--road);color:#fff}footer p{margin:0}
 @media(max-width:600px){.stack thead{display:none}.stack tr{display:block;padding:12px 0;border-bottom:1px solid var(--line)}.stack td{display:block;border:0;padding:2px 0}.stack td[data-l]::before{content:attr(data-l) ": ";font-weight:600}}
 </style></head><body>
@@ -45,11 +45,13 @@ footer{background:var(--road);color:#fff}footer p{margin:0}
 </div>
 <p id="say" aria-live="polite">At 50 km/h with gentle braking, the car starts easing down about 215 m before the bump.</p>
 </div><div class="in"><svg id="pic" height="300" role="img" aria-label="Side view of a road: the planned speed falls smoothly before a speed bump and rises again after it"></svg></div></header>
-<nav aria-label="Sections"><div><a href="#risk">Risk</a><a href="#why">Why</a><a href="#how">How it works</a><a href="#tests">Testing</a><a href="#options">Settings</a><a href="#privacy">Privacy</a><a href="#install">Install</a><a href="#versions">Two versions</a><a href="#problems">Problems</a><a href="#thanks">Thanks</a></div></nav>
+<nav aria-label="Sections"><div><a href="#risk">Risk</a><a href="#film">Film</a><a href="#why">Why</a><a href="#how">How it works</a><a href="#tests">Testing</a><a href="#options">Settings</a><a href="#privacy">Privacy</a><a href="#install">Install</a><a href="#versions">Two versions</a><a href="#problems">Problems</a><a href="#thanks">Thanks</a></div></nav>
 <main>
 <section class="band" id="risk"><div class="in"><h2>Use it at your own risk</h2>
 <div class="note"><p><b>This is an experiment by one StarPilot user, tested on one car.</b> The slowdown version changes how your car drives. It can miss a bump, find it too late, or slow down where there is nothing.</p><p>You are always the driver. Watch the road, keep your foot ready, and brake yourself whenever you're unsure. There is no warranty of any kind, and you use it on your own responsibility.</p></div>
-<p><b>Not released yet.</b> The package will be added to this repository after more road tests, so the install steps below don't work yet. This page describes version 0.4.0.</p></div></section>
+<p><b>Not released yet.</b> The package will be added to this repository after more road tests, so the install steps below don't work yet. This page describes version 0.4.0.</p>
+<h3 id="film">Watch the film (3 and a half minutes)</h3>
+<figure><video src="videos/road-spots.mp4" poster="videos/road-spots.jpg" controls playsinline preload="none" width="1920" height="1080"></video><figcaption>How Road Spots works, then two real drives over the same two speed bumps, by day and at night. In the night drive, version 0.2.0 slowed the car. One good pass doesn't mean it always works. The voice is computer-made.</figcaption></figure></div></section>
 <section class="band alt" id="why"><div class="in"><h2>On a dark road, you often see a bump late</h2><div class="two">
 <div><p>On a country road at night, a speed bump can stay invisible until it's too late to brake gently. By day you see further and slow down earlier.</p>
 <p>The car can miss it too. The small driving models that run on a comma have a hard time recognising speed bumps, potholes and rough road. In our own night test, the model alone asked for much less braking than the bump needed.</p></div>
@@ -81,8 +83,6 @@ footer{background:var(--road);color:#fff}footer p{margin:0}
 <div class="two"><div><h3>What the offline test showed</h3><p>With version 0.3.0, the slowdown was active at 186 of 201 crossings of known bumps (93%). It would have missed the other 15. Three times it would have slowed down for nothing.</p><p>A replay can't show how the car, the brakes or a driver would really react. Version 0.4.0 has only been replayed on two drives, where it behaved exactly like 0.3.0.</p></div>
 <div><h3>What happened on the car</h3><ul><li><b>Version 0.1.4:</b> on one drive, only 1 of 7 crossings worked properly. GPS dropouts were the main problem.</li><li><b>Version 0.2.0:</b> 10 of 11 crossings went well. At the other one, at 45 km/h, it lost the bump and the driver had to brake hard.</li><li><b>Version 0.3.0:</b> made to fix that case. It works in the replay, but still has to prove itself on the road.</li></ul></div></div>
 <p>All of this comes from one car, a Toyota Corolla Hybrid with a comma 4, and one driver. Your car and your roads may give different results.</p>
-<!-- VIDEOS: when the film is approved, put it in docs/videos/ and add here:
-<h3>On the road</h3><figure><video src="videos/NAME.mp4" controls playsinline preload="metadata" style="width:100%"></video><figcaption>What happens in the video</figcaption></figure> -->
 </div></section>
 <section class="band" id="options"><div class="in"><h2>What you can change in Galaxy</h2><p>Find them in <b>ZeroG → Installed → Road Spots → Settings</b>. Restart the comma while parked to apply a change. Settings marked “slowdown version” aren't in the voice-only version.</p>
 <table class="stack"><thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead><tbody>
@@ -134,7 +134,7 @@ footer{background:var(--road);color:#fff}footer p{margin:0}
 <p>The idea isn't ours. <a href="https://github.com/eyezenheim2">eyezenheim2</a> taught a comma to feel potholes and speed bumps and to warn about them on the next drives, showed it on YouTube and shared the code. Our pothole detection builds on that code. Road Spots adds its own way of recognising speed bumps, the slowdown, and the ZeroG package.</p>
 <p><a href="https://youtu.be/wQfWNEgtgF8">Watch the original video</a> or <a href="https://github.com/eyezenheim2/openpilot/tree/planted_steering2/openpilot/selfdrive/potholes">see the original project on GitHub</a>. Unlike Road Spots, it can also share spots between several commas.</p>
 <p>Thanks also to firestar5683 and the StarPilot community for StarPilot and ZeroG.</p></div></section></main>
-<footer class="band"><div class="in"><p>Road Spots by sckndgn. The code and this manual were written by Claude, Anthropic's AI, directed and tested by sckndgn. Use it at your own risk. The voice is Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. An independent package for StarPilot, not made or endorsed by comma.ai or the StarPilot team.</p></div></footer>
+<footer class="band"><div class="in"><p>Road Spots by sckndgn. The code and this manual were written by Claude, Anthropic's AI, directed and tested by sckndgn. Use it at your own risk. The pothole voice is Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. The voice in the film is Kokoro (Apache 2.0). An independent package for StarPilot, not made or endorsed by comma.ai or the StarPilot team.</p></div></footer>
 <script>{
 const $=i=>document.getElementById(i),pic=$('pic'),K=3.6;
 const draw=()=>{const a=+$('v0').value/K,b=+$('v1').value/K,name=$('br').selectedOptions[0].text.split(' ')[0].toLowerCase();

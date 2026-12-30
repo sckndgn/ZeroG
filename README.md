@@ -6,7 +6,7 @@ A small hobby add-on that helps a comma with StarPilot remember speed bumps and 
 >
 > **Not released yet.** The package files will be added here after more road tests.
 
-**[Read the manual](https://sckndgn.github.io/ZeroG/)**
+**[Read the manual](https://sckndgn.github.io/ZeroG/)** · **[Watch the film](docs/videos/road-spots.mp4)** (3 and a half minutes)
 
 ## Why
 
@@ -58,7 +58,7 @@ Open an issue and tell us your car, StarPilot version, Road Spots version and wh
 
 The code and this manual were written by Claude, Anthropic's AI, directed and tested by sckndgn.
 
-The voice is Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings.
+The pothole voice is Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. The voice in the film is Kokoro (Apache 2.0).
 
 See the [change list](CHANGELOG.md). Road Spots is an independent package, not made or endorsed by comma.ai or the StarPilot team.
 
