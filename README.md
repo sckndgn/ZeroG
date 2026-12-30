@@ -6,7 +6,7 @@ A small hobby add-on that helps a comma with StarPilot remember speed bumps and 
 
 > **Use it at your own risk.** This is an experiment by one StarPilot user, tested on one car. It can miss a bump, find it too late, or slow down where there is nothing. You are always the driver: watch the road and be ready to brake. There is no warranty.
 >
-> **Not released yet.** The package files will be added here after more road tests.
+> **Test version.** The newest version is 0.4.1, on the `beta` branch. It passed the offline tests but hasn't been driven on the road yet. See the [change list](CHANGELOG.md).
 
 https://github.com/user-attachments/assets/8e3beeeb-c394-4c6e-9b88-1b90dd2a758b
 
@@ -28,9 +28,10 @@ On a dark country road, you often see a speed bump too late to brake gently. The
 
 | | Amount | Result |
 | --- | --- | --- |
-| Offline, version 0.3.0 | 71 hours (3,847 km) of recorded drives | Slowdown active at 186 of 201 known bumps (93%), 3 needless slowdowns |
+| Offline, version 0.4.1 | 71 hours (3,847 km) of recorded drives | Slowdown active at 184 of 201 known bumps (92%), 1 needless slowdown |
 | On the car, versions 0.1.4 to 0.2.0 | About 50 minutes (19 km) with the slowdown on, all on one day | Many misses with 0.1.4. With 0.2.0, 10 of 11 crossings went well; at the other one the driver had to brake hard |
-| On the car, versions 0.3.0 and 0.4.0 | Nothing yet | Still to be tested |
+| On the car, version 0.3.0 | 6 minutes (2 km), at night | Slowed well for 3 known bumps, and once for a bump around a corner that the car didn't take |
+| On the car, versions 0.4.0 and 0.4.1 | Nothing yet | Still to be tested |
 
 All of this is from one car, a Toyota Corolla Hybrid with a comma 4. Your results may be different.
 
@@ -56,7 +57,15 @@ You find them in **Galaxy → ZeroG → Installed → Road Spots → Settings**.
 | Show the next spot on the road screen | Off | A small card with the distance to the next spot. |
 | Keep a short road clip of each spot | Off | While parked, saves a few seconds of road video per spot for the map page, 50 MB in all. Clips can show other cars and number plates. |
 
-With the optional **Road Spots Map** package, you can also see and correct your spots on a map on your home Wi-Fi, and set a speed for a single bump.
+With the optional **Road Spots Map** package, you can also see and correct your spots on a map on your home Wi-Fi, and set a speed for a single bump. It's a separate package because it needs network access, and StarPilot pauses such packages while the comma is offline. In one package, the slowdown would stop too.
+
+To open the map:
+
+1. In Galaxy, open **Road Spots Map**, turn on **Map page on the home network (parked only)** and restart the comma while parked. It's off by default.
+2. Open **Road Spots Map** in Galaxy again. The address is shown there under **Open in your browser**, for example `http://192.168.1.50:8098`. It's your own comma's address, so yours will be different.
+3. Open that address on the same Wi-Fi, in the same browser where Galaxy is open.
+
+The map only works while parked, with the comma on Wi-Fi (or Ethernet) with internet. If there's no address, look at **State** on the same page.
 
 ## Two versions
 
@@ -68,11 +77,11 @@ With the optional **Road Spots Map** package, you can also see and correct your 
 | Changes how the car drives | Yes | Never |
 | Works with comma connect | No, needs Konik | Yes |
 
-If you're unsure, start with voice only.
+The voice-only version isn't published yet.
 
-## Install, after the release
+## Install the test version
 
-ZeroG is the add-on system inside StarPilot. While parked, open **Galaxy → ZeroG → Sources → GitHub**, enter `sckndgn/ZeroG` (or `sckndgn/ZeroG@voice` for voice only), install **Road Spots** and restart. You need a comma 4 and StarPilot with ZeroG extensions; we use 7.1.5 (testing).
+ZeroG is the add-on system inside StarPilot. While parked, open **Galaxy → ZeroG → Sources → GitHub**, enter `sckndgn/ZeroG@beta`, turn on **Show betas** under **Browse**, install **Road Spots** (and **Road Spots Map** if you want the map), then restart. You need a comma 4 and StarPilot with ZeroG extensions; we use 7.1.5 (testing).
 
 ## Thank you, eyezenheim2
 
