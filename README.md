@@ -6,11 +6,9 @@ A small hobby add-on that helps a comma with StarPilot remember speed bumps and 
 >
 > **Not released yet.** The package files will be added here after more road tests.
 
-**[Read the manual](https://sckndgn.github.io/ZeroG/)**
+[![Watch the Road Spots film](docs/videos/play.jpg)](docs/videos/road-spots-small.mp4)
 
-[![Watch the Road Spots film](docs/videos/play.jpg)](https://sckndgn.github.io/ZeroG/#film)
-
-*Click the picture to watch the film (3 and a half minutes). You can also [open the video file](docs/videos/road-spots.mp4).*
+*Click the picture for the film (3 and a half minutes, 9 MB). There is also a [full-quality version](docs/videos/road-spots.mp4) (28 MB).*
 
 ## Why
 
@@ -33,6 +31,30 @@ On a dark country road, you often see a speed bump too late to brake gently. The
 | On the car, versions 0.3.0 and 0.4.0 | Nothing yet | Still to be tested |
 
 All of this is from one car, a Toyota Corolla Hybrid with a comma 4. Your results may be different.
+
+## Settings
+
+You find them in **Galaxy → ZeroG → Installed → Road Spots → Settings**. Restart the comma while parked to apply a change.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Learn new spots while driving | On | Turn it off to keep only the spots you already have. |
+| Keep 100 m around trip start and end private | On | Nothing is learned near the places where drives start or end. |
+| Voice warning before potholes | On | Turns the “Pothole ahead” voice on or off. |
+| Pothole warning time | 4 s | From 2 to 8 seconds ahead. |
+| Pothole strength needed for a warning | 60 | From 30 to 80. Lower gives more warnings, including for small holes. |
+| Pothole: drives before it counts | 2 | Raise it if you get warnings for things that aren't potholes. |
+| Slow down for speed bumps (slowdown version) | On | The switch for everything that changes driving. |
+| Speed bump: drives before it counts (slowdown version) | 1 | Raise it to 2 or 3 for more certainty before the car slows. |
+| Speed bump detection sensitivity | Normal | High also finds gentle ramps. Low finds only clear bumps. |
+| Speed over every bump (slowdown version) | 0 (learned) | Sets one speed for all bumps, up to 40 km/h. A speed you set for a single bump still wins. |
+| Speed over a bump with no manual pass yet (slowdown version) | 20 km/h | Used until you've crossed the bump yourself. From 10 to 40 km/h. |
+| Braking strength before a bump (slowdown version) | Gentle | Gentle starts earliest. Normal and firm start later and can still handle bumps found late. They brake at 0.4, 0.6 and 0.8 m/s². |
+| Lower a bump's speed after a harsh pass (slowdown version) | Off | If the car shook too hard, it takes that bump 10% slower next time. Crossing it yourself resets this. |
+| Show the next spot on the road screen | Off | A small card with the distance to the next spot. |
+| Keep a short road clip of each spot | Off | While parked, saves a few seconds of road video per spot for the map page, 50 MB in all. Clips can show other cars and number plates. |
+
+With the optional **Road Spots Map** package, you can also see and correct your spots on a map on your home Wi-Fi, and set a speed for a single bump.
 
 ## Two versions
 
