@@ -1,5 +1,17 @@
 # Changes
 
+None of these versions has been released here yet.
+
+## 0.4.0 (30 December 2026)
+- You can set your own speed for a single bump, in Galaxy or on the map. It stays until you change it.
+- One button now switches a spot between speed bump and pothole.
+- Not tested on the road yet.
+
+## 0.3.0 (30 December 2026)
+- Keeps a known bump when the learned way to it has gaps. In a road test, 0.2.0 lost a bump because of this.
+- Optional short road clips for the map page, off by default.
+- Not tested on the road yet.
+
 ## 0.2.0 (30 December 2026)
 - Works with the new optional Road Spots Map package: see and correct your spots on a map while parked.
 - New "Pothole ahead" voice, made from public-domain recordings.
@@ -23,4 +35,4 @@
 - Fixed a problem that stopped the service on its first drive.
 
 ## 0.1.1 (30 December 2026)
-- Split into a full version (needs Konik) and a voice-only version.
+- Split into a slowdown version (needs Konik) and a voice-only version.
