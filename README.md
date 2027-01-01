@@ -8,6 +8,8 @@ A small hobby add-on that helps a comma with StarPilot remember speed bumps and 
 >
 > **Test version.** The package is on the `beta` branch, and road testing is still limited. See the [change list](CHANGELOG.md).
 
+**[Read the manual](https://sckndgn.github.io/ZeroG/)**
+
 https://github.com/user-attachments/assets/8e3beeeb-c394-4c6e-9b88-1b90dd2a758b
 
 *The film takes 3 and a half minutes. There is also a [full-quality version to download](https://github.com/sckndgn/ZeroG/raw/main/docs/videos/road-spots.mp4) (28 MB).*
@@ -21,6 +23,7 @@ On a dark country road, you often see a speed bump too late to brake gently. The
 - **Learns while you drive.** It saves the place, the direction and your speed.
 - **Slows down for known speed bumps** while StarPilot controls the speed. It uses the speed you set for that bump, or your own last speed there. It can only lower the speed.
 - **Warns about known potholes** by voice, about 4 seconds ahead. It doesn't brake for them.
+- **Tells you when it saves a new speed bump**, if you turn that voice on.
 - **Lets you correct it** in Galaxy while parked, or on an optional map on your home Wi-Fi.
 - **Keeps your spots on the comma.** Road Spots has no network access.
 
@@ -42,6 +45,9 @@ You find them in **Galaxy → ZeroG → Installed → Road Spots → Settings**.
 | Learn new spots while driving | On | Turn it off to keep only the spots you already have. |
 | Keep 100 m around trip start and end private | On | Nothing is learned near the places where drives start or end. |
 | Voice warning before potholes | On | Turns the “Pothole ahead” voice on or off. |
+| Pothole voice volume | 100% | From 10 to 100%. |
+| Voice when a new speed bump is saved | Off | Says “Speed bump saved” once, when a bump is stored for the first time. |
+| Bump saved voice volume | 100% | From 10 to 100%. |
 | Pothole warning time | 4 s | From 2 to 8 seconds ahead. |
 | Pothole strength needed for a warning | 60 | From 30 to 80. Lower gives more warnings, including for small holes. |
 | Pothole: drives before it counts | 2 | Raise it if you get warnings for things that aren't potholes. |
@@ -55,6 +61,8 @@ You find them in **Galaxy → ZeroG → Installed → Road Spots → Settings**.
 | Show the next spot on the road screen | Off | A small card with the distance to the next spot. |
 | Keep a short road clip of each spot | Off | While parked, saves a few seconds of road video per spot for the map page, 50 MB in all. Clips can show other cars and number plates. |
 
+StarPilot's own **General Prompt** volume in Galaxy also applies to both voices. Set it high too if they're hard to hear.
+
 With the optional **Road Spots Map** package, you can also see and correct your spots on a map on your home Wi-Fi, and set a speed for a single bump. It's a separate package because it needs network access, and StarPilot pauses such packages while the comma is offline. In one package, the slowdown would stop too.
 
 To open the map:
@@ -64,6 +72,12 @@ To open the map:
 3. Open that address on the same Wi-Fi, in the same browser where Galaxy is open.
 
 The map only works while parked, with the comma on Wi-Fi (or Ethernet) with internet. If there's no address, look at **State** on the same page.
+
+## Known limits
+
+- **Forks:** if a side road leaves at less than about 50° and the bump is close behind it, the car can slow down although you stay on the main road. Press the gas to keep your speed.
+- **Sharp corners:** it waits until you have taken the corner, so it starts slowing late for a bump right after it. Please brake for the corner yourself.
+- **Long bends:** it can start late for a bump right after a fast bend.
 
 ## Two versions
 
@@ -93,7 +107,7 @@ Open an issue and tell us your car, StarPilot version, Road Spots version and wh
 
 The code and this manual were written by Claude, Anthropic's AI, directed and tested by sckndgn.
 
-The pothole voice is Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. The voice in the film is Kokoro (Apache 2.0).
+The voices in the car are Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. The voice in the film is Kokoro (Apache 2.0).
 
 See the [change list](CHANGELOG.md). Road Spots is an independent package, not made or endorsed by comma.ai or the StarPilot team.
 

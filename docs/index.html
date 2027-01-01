@@ -64,12 +64,14 @@ footer{background:var(--road);color:#fff}footer p{margin:0}
 <h3>3. You review it while parked</h3><p>Tap the Road Spots card in Galaxy to go through your spots, newest first. Please delete anything that isn't real.</p></div>
 <div><h3>4. It slows down before a bump</h3><p>This happens only while StarPilot controls the speed. It can only lower the speed, never raise it. When the car feels the bump pass, the normal speed returns.</p>
 <p>It crosses the bump at the first of these speeds that exists:</p><ol><li>the speed you set for that bump</li><li>the one speed you set for every bump</li><li>your own speed the last time you crossed it yourself</li><li>20 km/h, which you can change</li></ol>
-<h3>5. It warns you about potholes</h3><p>You hear “Pothole ahead” about 4 seconds before a known pothole. The car doesn't brake for it. The voice never plays over a driving alert.</p></div></div>
+<h3>5. It warns you about potholes</h3><p>You hear “Pothole ahead” about 4 seconds before a known pothole. The car doesn't brake for it. The voice never plays over a driving alert.</p><p>If you like, it can also say “Speed bump saved” when it stores a new speed bump. That voice is off by default.</p></div></div>
 <h3>When it leaves the bump to you</h3><ul>
 <li><b>You press the gas or brake:</b> Road Spots lets go at once. When you release the pedal, it continues only if there is still room to brake gently.</li>
 <li><b>The bump is around a sharp corner:</b> it can't know if you will turn, so it waits until you have taken the corner. Please brake for the corner yourself.</li>
 <li><b>It finds the bump too late:</b> if the bump would need more than one and a half times your chosen braking strength, it doesn't start. The Galaxy card counts these as <b>refused</b>.</li>
 <li><b>GPS drops out:</b> for a bump it's already approaching, it continues for up to 10 seconds or 150 m. It can't see a bump it first reaches without GPS.</li></ul>
+<h3>When it can slow for nothing</h3><ul>
+<li><b>The bump is on a road that forks off gently:</b> if that road leaves at less than about 50° and the bump is close behind the fork, the car can slow down although you stay on the main road. Press the gas to keep your speed.</li></ul>
 <h3>The review buttons in Galaxy</h3>
 <table class="stack"><thead><tr><th>Button</th><th>What it does</th></tr></thead><tbody>
 <tr><td>Previous, Next</td><td>Moves through the list.</td></tr>
@@ -90,6 +92,9 @@ footer{background:var(--road);color:#fff}footer p{margin:0}
 <tr><td>Learn new spots while driving</td><td data-l="Default">On</td><td>Turn it off to keep only the spots you already have.</td></tr>
 <tr><td>Keep 100 m around trip start and end private</td><td data-l="Default">On</td><td>Nothing is learned near the places where drives start or end.</td></tr>
 <tr><td>Voice warning before potholes</td><td data-l="Default">On</td><td>Turns the “Pothole ahead” voice on or off.</td></tr>
+<tr><td>Pothole voice volume</td><td data-l="Default">100%</td><td>From 10 to 100%.</td></tr>
+<tr><td>Voice when a new speed bump is saved</td><td data-l="Default">Off</td><td>Says “Speed bump saved” once, when a bump is stored for the first time.</td></tr>
+<tr><td>Bump saved voice volume</td><td data-l="Default">100%</td><td>From 10 to 100%.</td></tr>
 <tr><td>Pothole warning time</td><td data-l="Default">4 s</td><td>From 2 to 8 seconds ahead.</td></tr>
 <tr><td>Pothole strength needed for a warning</td><td data-l="Default">60</td><td>From 30 to 80. Lower gives more warnings, including for small holes.</td></tr>
 <tr><td>Pothole: drives before it counts</td><td data-l="Default">2</td><td>Raise it if you get warnings for things that aren't potholes.</td></tr>
@@ -127,7 +132,9 @@ footer{background:var(--road);color:#fff}footer p{margin:0}
 <tr><td>It crosses too fast or too slow</td><td>Set a speed for that bump in Galaxy, or cross it once yourself at the speed you want, with no car close ahead.</td></tr>
 <tr><td>It slows where there is nothing</td><td>Delete the spot in Galaxy while parked.</td></tr>
 <tr><td>A bump near home is never learned</td><td>It's probably inside the private 100 m. You can turn that setting off.</td></tr>
-<tr><td>It loses bumps, and GPS is poor</td><td>On our test comma, using Konik, GPS restarted often while a phone hotspot was connected. Try a drive without the hotspot.</td></tr>
+<tr><td>The voice is hard to hear</td><td>Set the voice volume to 100%, and also raise StarPilot's own <b>General Prompt</b> volume in Galaxy.</td></tr>
+<tr><td>It slows at a fork although you go straight on</td><td>The bump is on the other road. Press the gas to keep your speed.</td></tr>
+<tr><td>It loses bumps, and GPS is poor</td><td>With Konik, GPS could restart often while the comma had internet. StarPilot's testing version has a fix since 31 December 2026, so update StarPilot first.</td></tr>
 <tr><td>“Sensor layout not supported”</td><td>Your device isn't mounted or built like the comma 4 we tested, so speed bumps aren't detected.</td></tr>
 <tr><td>“Running; saving failed”</td><td>The comma couldn't write its file, often because storage is full. Free some space.</td></tr></tbody></table>
 <h3>Turn it off</h3><p>To stop only the slowdown, switch off <b>Slow down for speed bumps</b> and restart. To remove everything, disable or uninstall Road Spots in ZeroG and restart. If the background service stops by itself, the car returns to normal StarPilot driving in just over a second.</p></div></section>
@@ -135,7 +142,7 @@ footer{background:var(--road);color:#fff}footer p{margin:0}
 <p>The idea isn't ours. <a href="https://github.com/eyezenheim2">eyezenheim2</a> taught a comma to feel potholes and speed bumps and to warn about them on the next drives, showed it on YouTube and shared the code. Our pothole detection builds on that code. Road Spots adds its own way of recognising speed bumps, the slowdown, and the ZeroG package.</p>
 <p><a href="https://youtu.be/wQfWNEgtgF8">Watch the original video</a> or <a href="https://github.com/eyezenheim2/openpilot/tree/planted_steering2/openpilot/selfdrive/potholes">see the original project on GitHub</a>. Unlike Road Spots, it can also share spots between several commas.</p>
 <p>Thanks also to firestar5683 and the StarPilot community for StarPilot and ZeroG.</p></div></section></main>
-<footer class="band"><div class="in"><p>Road Spots by sckndgn. The code and this manual were written by Claude, Anthropic's AI, directed and tested by sckndgn. Use it at your own risk. The pothole voice is Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. The voice in the film is Kokoro (Apache 2.0). An independent package for StarPilot, not made or endorsed by comma.ai or the StarPilot team.</p></div></footer>
+<footer class="band"><div class="in"><p>Road Spots by sckndgn. The code and this manual were written by Claude, Anthropic's AI, directed and tested by sckndgn. Use it at your own risk. The voices in the car are Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. The voice in the film is Kokoro (Apache 2.0). An independent package for StarPilot, not made or endorsed by comma.ai or the StarPilot team.</p></div></footer>
 <script>{
 const $=i=>document.getElementById(i),pic=$('pic'),K=3.6;
 const draw=()=>{const a=+$('v0').value/K,b=+$('v1').value/K,name=$('br').selectedOptions[0].text.split(' ')[0].toLowerCase();
