@@ -124,6 +124,75 @@ class JoltDetector:
     return None
 
 
+COPY_FORMAT, COPY_MAX_BYTES, COPY_MAX_SPOTS = "road-spots-copy", 4 << 20, 4000
+COPY_TYPE = "backup"       # the full list for its owner. Other types may follow (a reduced one to share); unknown ones are refused
+
+
+def _is_install(x):
+  return type(x) is str and len(x) == 16 and all(c in "0123456789abcdef" for c in x)
+
+
+def write_json(path, data, mode=None):
+  """Whole file or nothing: written beside the target, flushed to the disk, then renamed over it."""
+  tmp = path + ".tmp"
+  try:
+    # ZeroG creates its storage folder only inside Context.save(), which this package does not use
+    os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
+    with open(tmp, "w") as f:
+      json.dump(data, f, separators=(",", ":"))
+      f.flush()
+      os.fsync(f.fileno())
+    if mode is not None:
+      os.chmod(tmp, mode)
+    os.replace(tmp, path)
+    return True
+  except (OSError, ValueError, TypeError):
+    try:
+      os.unlink(tmp)
+    except OSError:
+      pass
+    return False
+
+
+def read_copy(data):
+  """A copy of a spot list as it came from outside: untrusted. Returns {"install", "spots", "bad"} with every
+  field of every spot checked and unknown fields dropped, or None when it is not a copy this version reads.
+  A spot with anything wrong is left out and counted in "bad"; nothing in it is repaired."""
+  def num(x, low, high):
+    return type(x) in (int, float) and x == x and low <= x <= high
+  def whole(x, low, high):
+    return type(x) is int and low <= x <= high
+  def place(o):
+    return type(o) is list and len(o) == 3 and num(o[0], -90, 90) and num(o[1], -180, 180) and num(o[2], 0, 360)
+  def crumb(q):
+    return type(q) is list and len(q) == 4 and num(q[0], 0, 400) and num(q[1], -90, 90) and num(q[2], -180, 180) and num(q[3], 0, 360)
+  if type(data) is not dict or data.get("format") != COPY_FORMAT or data.get("type") != COPY_TYPE or data.get("version") != 1:
+    return None
+  rows = data.get("spots")
+  if type(rows) is not list or len(rows) > COPY_MAX_SPOTS or not _is_install(data.get("install")):
+    return None
+  good, bad = [], 0
+  for r in rows:
+    ok = (type(r) is dict and r.get("kind") in (BUMP, POTHOLE) and num(r.get("lat"), -90, 90) and num(r.get("lon"), -180, 180)
+          and num(r.get("hdg"), 0, 359.999) and whole(r.get("n"), 0, 100000) and r.get("conf") in (-1, 0, 1) and type(r.get("conf")) is int
+          and num(r.get("peak"), 0, 1000) and num(r.get("v"), 0, 60) and whole(r.get("t"), 0, 1 << 40)
+          and type(r.get("obs")) is list and len(r["obs"]) <= SpotStore.KEEP and all(place(o) for o in r["obs"]))
+    paths = r.get("paths", []) if ok else []
+    ok = ok and type(paths) is list and len(paths) <= 3 and all(type(p) is list and 0 < len(p) <= 6 and all(crumb(q) for q in p) for p in paths)
+    ok = ok and all(k not in r or num(r[k], 0, 60) for k in ("vs", "vc", "fv")) 
+    ok = ok and all(k not in r or whole(r[k], 0, 100000) for k in ("fast", "nb")) and ("q" not in r or whole(r["q"], 1, 100)) and all(k not in r or r[k] == 1 and type(r[k]) is int for k in ("hold", "map"))
+    if not ok:
+      bad += 1
+      continue
+    s = {k: r[k] for k in ("kind", "lat", "lon", "hdg", "n", "conf", "peak", "v", "t", "vs", "vc", "fv", "fast", "nb", "hold", "map", "q") if k in r}
+    s["hdg"] = round(s["hdg"]) % 360
+    s["obs"] = [list(o) for o in r["obs"]]
+    if paths:
+      s["paths"] = [sorted((list(q) for q in p), key=lambda q: q[0]) for p in paths]
+    good.append(s)
+  return {"install": data["install"], "spots": good, "bad": bad}
+
+
 class SpotStore:
   """Spots per travel direction. A spot: id, kind, lat, lon, hdg, n (drives), conf (1 user confirmed,
   0 learned, -1 user deleted), peak, v (last manual passing speed m/s or 0), vs (speed set by the user for this
@@ -131,13 +200,15 @@ class SpotStore:
   last felt at), m (drives in a row on which it was passed and not felt), fast (drive count a bump first felt at
   speed needs before it counts), vp ([speed, drive] of one unusual manual pass waiting to be confirmed), nb and db
   (drives on which it was felt as a speed bump, and the last of them; a bump from an older file has no nb and its
-  n counts instead, so it works as it did)."""
+  n counts instead, so it works as it did). Since 0.6.1: map (1 = a bump that is also in the downloaded list).
+  Spots of the downloaded list itself are never in this store; they have "mapped" (the list's source)."""
   RADIUS, HEADING, KEEP = 12.0, 35.0, 9
   CELL = 0.003  # degrees, about 250-330 m
   FAST_FELT = 50 / 3.6       # a bump first felt faster than this needs a second drive
   FAST_PASS = 45 / 3.6       # a driver's own pass faster than this says: no need to slow here
   UNUSUAL = 0.6              # a manual pass below this share of the stored speed (or above its inverse) must repeat
   GONE_BUMP, GONE_POTHOLE = 3, 6   # clean drives in a row after which a learned spot is dropped
+  QUIET = 5                        # slowdowns in a row with nothing felt after which a learned bump is left alone
 
   def __init__(self, path=None, limit=4000):
     self.path, self.limit = path, limit
@@ -145,6 +216,7 @@ class SpotStore:
     self.zones = []            # places where drives started or ended: nothing is learned around them
     self.clock = 0.0           # newest time of day this file has seen; the package's time never goes back before it
     self.restamp = False       # file from a version that stamped spots with the device clock, which can be wrong
+    self.install = ""          # random name of this list (0.6.0); it travels with a copy, so a copy knows its home
 
   # -- persistence
   def load(self):
@@ -157,8 +229,9 @@ class SpotStore:
         self.zones = [[float(a), float(b)] for a, b in data.get("zones", [])][-12:]
         self.clock = float(data.get("clock", 0.0))
         self.restamp = "clock" not in data
+        self.install = data["install"] if _is_install(data.get("install")) else ""
     except (OSError, ValueError, KeyError, TypeError):
-      self.spots, self.next_id, self.zones, self.clock, self.restamp = [], 1, [], 0.0, False
+      self.spots, self.next_id, self.zones, self.clock, self.restamp, self.install = [], 1, [], 0.0, False, ""
     self._index()
     return self
 
@@ -181,23 +254,110 @@ class SpotStore:
     """True when nothing is left to write. A failed write keeps `dirty`, so the caller can try again later."""
     if not self.path or not self.dirty:
       return True
-    tmp = self.path + ".tmp"
-    try:
-      # ZeroG creates its storage folder only inside Context.save(), which this package does not use
-      os.makedirs(os.path.dirname(self.path) or ".", mode=0o700, exist_ok=True)
-      with open(tmp, "w") as f:
-        self.clock = max(self.clock, now)
-        json.dump({"version": 1, "next": self.next_id, "zones": self.zones, "clock": self.clock, "spots": self.kept(now)}, f,
-                  separators=(",", ":"))
-      os.replace(tmp, self.path)
-    except (OSError, ValueError, TypeError):
-      try:
-        os.unlink(tmp)
-      except OSError:
-        pass
+    self.clock = max(self.clock, now)
+    if not write_json(self.path, self.document(self.kept(now))):
       return False
     self.dirty = False
     return True
+
+  def document(self, spots):
+    d = {"version": 1, "next": self.next_id, "zones": self.zones, "clock": self.clock, "spots": spots}
+    if self.install:
+      d["install"] = self.install
+    return d
+
+  def name(self):
+    """This list's random name, made on first use."""
+    if not self.install:
+      self.install, self.dirty = os.urandom(8).hex(), True
+    return self.install
+
+  # -- a copy of the list that may leave the device, and taking one in (0.6.0)
+  def copy(self, now=0):
+    """Everything a list needs to work as before, and nothing else: no drive names, no private-zone centres, no
+    clips, times only to the day. What `take()` reads."""
+    rows = []
+    for s in self.kept(now):
+      r = {k: s[k] for k in ("kind", "lat", "lon", "hdg", "n", "conf")}
+      r["peak"], r["v"] = s.get("peak") or 0.0, s.get("v") or 0.0
+      for k in ("vs", "vc", "fv", "fast", "nb", "hold", "map", "q"):
+        if k in s:
+          r[k] = s[k]
+      r["t"] = int(s.get("t") or 0) // 86400 * 86400
+      r["obs"] = s["obs"][-self.KEEP:]
+      if s.get("paths") or s.get("path"):
+        r["paths"] = s.get("paths") or [s["path"]]
+      rows.append(r)
+    return {"format": COPY_FORMAT, "type": COPY_TYPE, "version": 1, "day": int(max(self.clock, now)) // 86400, "install": self.name(), "spots": rows}
+
+  def take(self, doc, mine=None, now=0, apply=False):
+    """Merge a checked copy (`read_copy`) into this list; never replaces. Returns the summary; changes nothing
+    unless apply. The same spot = what learning would take for the same spot (place and direction). For a spot
+    the device knows, the device wins: from the copy come only what it lacks (approach, own speed, the user's
+    mark) and the higher drive counts. New spots fill the room up to the limit, the firmest first; no spot of
+    the device makes way. A copy from another list (`mine` false; None = judge by the list's name): the car
+    slows for a spot from it only after it was felt here once (`hold`)."""
+    rows, bad = doc["spots"], doc["bad"]
+    if mine is None:
+      mine = bool(self.install) and doc["install"] == self.install
+    out = dict(new=0, known=0, filled=0, never=0, full=0, bad=bad, held=0, strange=0, mine=bool(mine), total=len(rows) + bad)
+    # confirmed first, then learned bumps, potholes felt twice, "removed" marks, and one-off potholes last
+    firm = lambda r: (r["conf"] == 1, r["conf"] == 0 and r["kind"] == BUMP, r["conf"] == 0 and r["n"] >= 2, r["conf"] == -1, r["t"])
+    room = max(0, self.limit * 9 // 10 - len(self.spots))
+    fresh, added = [], {}
+    for r in sorted(rows, key=firm, reverse=True):
+      best = None
+      for s in list(self.near(r["lat"], r["lon"])) + added.get(self._cell(r["lat"], r["lon"]), []):
+        if bdiff(r["hdg"], s["hdg"]) <= self.HEADING:
+          d = math.hypot(*offset_m(s["lat"], s["lon"], r["lat"], r["lon"]))
+          if d <= self.RADIUS and (best is None or d < best[0]):
+            best = (d, s)
+      if best is None:
+        if len(fresh) >= room:
+          out["full"] += 1
+          continue
+        s = dict(r, drive="", t=min(r["t"], int(now)) if now else r["t"])
+        if "nb" in s:
+          s["db"] = ""
+        if s["conf"] != -1:
+          out["strange"] += 1              # how many would be held back if this were someone else's copy
+          if not mine:
+            s["hold"] = 1
+            out["held"] += 1
+        fresh.append(s)
+        # neighbours in the copy are compared with each other too, so a copy holding one spot twice adds it once
+        for i in (-1, 0, 1):
+          for j in (-1, 0, 1):
+            c = self._cell(r["lat"], r["lon"]); added.setdefault((c[0] + i, c[1] + j), []).append(s)
+        out["new"] += 1
+        continue
+      s = best[1]
+      if any(s is f for f in fresh):
+        out["known"] += 1
+        continue
+      gain = {}
+      if not (s.get("paths") or s.get("path")) and r.get("paths"):
+        gain["paths"] = r["paths"]
+      if not self.own_speed(s) and self.own_speed(r):
+        gain["vs"] = r["vs"]
+      if s["conf"] == 0 and r["conf"] != 0:
+        gain["conf"] = r["conf"]
+        out["never"] += r["conf"] == -1
+      if r["n"] > s["n"]:
+        gain["n"] = r["n"]
+      if s["kind"] == BUMP and r["kind"] == BUMP and type(r.get("nb")) is int and r["nb"] > self.bump_drives(s):
+        gain["nb"] = r["nb"]
+      out["filled" if gain else "known"] += 1
+      if apply and gain:
+        s.update(gain)
+    if apply:
+      for s in fresh:
+        s["id"] = self.next_id
+        self.next_id += 1
+        self.spots.append(s)
+      self._index()
+      self.dirty = True
+    return out
 
   @staticmethod
   def _valid(s):
@@ -287,7 +447,9 @@ class SpotStore:
         else:
           self.grid.setdefault(new, []).append(s)
     s["peak"] = round(max(peak, s["peak"] * 0.8), 2)   # recent strength; clean_pass() fades it when nothing is felt
+    s.pop("hold", None)                          # felt here: a spot from someone else's copy is now this car's own
     s.pop("m", None)                             # felt again: the count of clean passes starts over
+    s.pop("q", None)                             # ... and so does the count of slowdowns with nothing felt
     if v is not None and v > 0.0:
       s["fv"] = round(v, 1)
     if kind == BUMP and s["kind"] == BUMP:
@@ -346,6 +508,26 @@ class SpotStore:
       return False
     self._index()
     return True
+
+  def unfelt(self, s, felt):
+    """The car slowed for learned bump s and drove over it (0.6.1). Felt: the count starts over. Not felt: after
+    QUIET such passes in a row the bump is "not felt lately": kept, shown, but neither slowed for nor announced
+    until it is felt once (observe() clears the count). clean_pass() cannot judge such a bump: it is only judged
+    at the speed it was felt at, and the car is slower. Never for a spot the user confirmed or gave a speed."""
+    if felt:
+      if s.pop("q", None) is not None:
+        self.dirty = True
+    elif s["conf"] == 0 and not self.own_speed(s):
+      s["q"] = min(100, (s["q"] if type(s.get("q")) is int else 0) + 1)
+      self.dirty = True
+
+  def quiet(self, s):
+    return s["conf"] == 0 and not self.own_speed(s) and type(s.get("q")) is int and s["q"] >= self.QUIET
+
+  @staticmethod
+  def held(s):
+    """From someone else's copy and not felt here yet: the car does not slow for it."""
+    return bool(s.get("hold"))
 
   @classmethod
   def waits(cls, s):

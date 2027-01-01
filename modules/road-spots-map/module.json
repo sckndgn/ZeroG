@@ -2,16 +2,16 @@
   "id": "road-spots-map",
   "name": "Road Spots Map",
   "author": "sckndgn",
-  "version": "0.3.1",
+  "version": "0.5.0",
   "experimental": true,
   "categories": [
     "Navigation",
     "Utilities"
   ],
-  "description": "Shows the speed bumps and potholes that Road Spots has learned on a map in your phone's browser, while the car is parked at home. You can confirm, correct or remove spots, set the speed for a bump and look at a short road clip of a spot. Does not change driving.",
-  "notes": "Needs Road Spots 0.5.0 or newer. Works only while parked and while the device is connected to Wi-Fi or Ethernet with internet; it does not run on the device's own hotspot alone, and on a metered connection StarPilot allows packages only about 1 MB a day. Anyone on the same network who can open Galaxy on this device can also open the map, which shows where you drive, and the road clips if Road Spots keeps them (its own switch, off by default). Map pictures are loaded by your phone from OpenStreetMap, which sees the area you look at. Leaflet 1.9.4 is included (BSD 2-Clause). All settings apply after a restart.",
+  "description": "Shows the speed bumps and potholes that Road Spots has learned on a map in your phone's browser, while the car is parked at home. You can confirm, correct or remove spots, set the speed for a bump, look at a short road clip, save or restore a copy of your list, and download the speed bumps of a country from OpenStreetMap. Does not change driving.",
+  "notes": "Needs Road Spots 0.6.1 or newer. Works only while parked and while the device is connected to Wi-Fi or Ethernet with internet; it does not run on the device's own hotspot alone, and on a metered connection StarPilot allows packages only about 1 MB a day. Anyone on the same network who can open Galaxy on this device can also open the map. Map pictures come from OpenStreetMap. 'Save a copy' downloads your full list; 'Restore from a copy' adds the spots of such a file to the list and never replaces it. 'Download speed bumps' fetches one country's list from GitHub (raw.githubusercontent.com), which sees the device's internet address and the country chosen; never on a metered connection. The lists are made from OpenStreetMap (© OpenStreetMap contributors, ODbL); that map is incomplete and a listed bump may be gone. Leaflet 1.9.4 is included (BSD 2-Clause). All settings apply after a restart.",
   "depends": {
-    "road-spots": "^0.5.0"
+    "road-spots": "^0.6.1"
   },
   "settings": [
     {
@@ -19,7 +19,7 @@
       "type": "toggle",
       "default": false,
       "label": "Map page on the home network (parked only)",
-      "description": "People on the same Wi-Fi who can open Galaxy can also open the map, see where you drive and watch the road clips if those are on. OpenStreetMap sees which area is viewed. Restart to apply."
+      "description": "Shows your spots on a map in your browser. Anyone on your Wi-Fi who can open Galaxy can open it too. Restart to apply."
     }
   ],
   "extension": {

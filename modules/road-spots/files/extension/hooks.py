@@ -9,17 +9,20 @@ import time
 KEY = 87                                  # our sound slot: positive and not an AudibleAlert value
 KEY_SAVED = 88                            # the second phrase ("Speed bump saved") has a slot of its own
 KEY_AHEAD = 89                            # ... and so has the third ("Speed bump ahead")
-POTHOLE, SAVED, AHEAD = 1, 2, 3           # the kind of voice a packet asks for
+KEY_HOLE_SAVED = 86                       # ... and the fourth ("Pothole saved", 0.6.1)
+POTHOLE, SAVED, AHEAD, HOLE_SAVED = 1, 2, 3, 4   # the kind of voice a packet asks for
 VOICE_CHANNEL, SLOW_CHANNEL = "roadSpotsVoice", "roadSpotsSlow"
 PLAN_CHANNEL, SOUND_CHANNEL = "roadSpotsPlan", "roadSpotsSound"   # the hooks' own state, back to the service
 STATE = struct.Struct("<QB")              # monotonic ns, state bits (bit 1 is always set)
 PLAN_DEAD, PLAN_LIMITING = 2, 4
-SOUND_OK, SOUND_POTHOLE, SOUND_SAVED, SOUND_AHEAD = 2, 4, 8, 16
+SOUND_OK, SOUND_POTHOLE, SOUND_SAVED, SOUND_AHEAD, SOUND_HOLE_SAVED = 2, 4, 8, 16, 32
 FLOOR_NAME = "road-spots/pothole.wav"     # our entry in the loader's list of built-in sounds; not a stock file name
-# kind -> slot, file, name in the loader's list, switch (and its default), volume setting
-PHRASES = {POTHOLE: (KEY, "pothole.wav", FLOOR_NAME, "potholeVoice", True, "potholeVolume"),
-           SAVED: (KEY_SAVED, "bump_saved.wav", "road-spots/bump_saved.wav", "savedVoice", False, "savedVolume"),
-           AHEAD: (KEY_AHEAD, "bump_ahead.wav", "road-spots/bump_ahead.wav", "bumpVoice", False, "bumpVoiceVolume")}
+# kind -> slot, file, name in the loader's list. One volume setting for all (potholeVolume, "Warning volume").
+PHRASES = {POTHOLE: (KEY, "pothole.wav", FLOOR_NAME),
+           SAVED: (KEY_SAVED, "bump_saved.wav", "road-spots/bump_saved.wav"),
+           AHEAD: (KEY_AHEAD, "bump_ahead.wav", "road-spots/bump_ahead.wav"),
+           HOLE_SAVED: (KEY_HOLE_SAVED, "pothole_saved.wav", "road-spots/pothole_saved.wav")}
+VOLUME = "potholeVolume"
 VOICE = struct.Struct("<QIB")             # monotonic ns, sequence number, kind (until 0.4.1: "<QI"; another size is ignored)
 SLOW = struct.Struct("<QIfff")            # monotonic ns, spot id, distance m, bump speed m/s, braking m/s2
 VOICE_MAX_AGE_NS = 400_000_000
@@ -28,6 +31,17 @@ SLOW_MAX_AGE_NS = 1_200_000_000        # the hook dead-reckons in between, so a 
 _sound = {"ok": False, "tried": False, "phrases": {}, "sock": None, "seq": None}
 _slow = {"sock": None, "planner": None, "packet": None, "dead": False}
 _told = {}                                # channel -> [sender or False, time of the last packet, bits sent]
+
+
+LISTED_FROM = 1 << 31                     # spot numbers of downloaded lists start here (mapped.FIRST_ID)
+MAPPED_ON = ("voice only", "slow down after i've felt it once")
+_ME = object()
+
+
+def _only():
+  """The same package installed from two sources puts two copies of these hooks into one process. Only the first
+  one to be called works; the other passes everything through, so no warning is played or sent twice."""
+  return sys.__dict__.setdefault("_road_spots_hooks", _ME) is _ME
 
 
 def _tell(channel, bits):
@@ -46,6 +60,26 @@ def _tell(channel, bits):
     state[0].send(STATE.pack(time.monotonic_ns(), 1 | bits))
   except Exception:
     _told[channel] = [False, 0.0, None]
+
+
+def _wanted(settings):
+  """Which phrases the settings ask for, in the order they get a slot: the warnings first, the information
+  after them, and "Speed bump ahead" last when only a downloaded list needs it (so it never takes a slot from a
+  phrase that had one before). The menus name what they cover ("Potholes and speed bumps")."""
+  def text(name, default):
+    value = settings.get(name, default) if isinstance(settings, dict) else default
+    return value.lower() if type(value) is str and len(value) <= 64 else default.lower()
+  warn, saved, listed = text("voiceWarnings", "Potholes"), text("savedVoice", "Off"), text("mappedBumps", "Voice only")
+  out = [POTHOLE] if "pothole" in warn else []
+  if "bump" in warn:
+    out.append(AHEAD)
+  if "bump" in saved:
+    out.append(SAVED)
+  if "pothole" in saved:
+    out.append(HOLE_SAVED)
+  if AHEAD not in out and listed in MAPPED_ON:
+    out.append(AHEAD)
+  return out
 
 
 def _gain(settings, name):
@@ -81,13 +115,12 @@ def _register(owner, settings):
     _sound["tried"] = True
     if owner.__dict__.get("native_audio") is not None:
       return                              # too late: stay silent for good
-    for kind in (POTHOLE, AHEAD, SAVED):  # the pothole warning first: if only one slot is free, it gets it
-      key, name, _, switch, default, volume = PHRASES[kind]
-      on = settings.get(switch, default) if isinstance(settings, dict) else default
-      if on is not True or key in module.sound_list or len(module.sound_list) >= 16:
-        continue                          # switched off, or no room: this phrase stays silent for good
+    for kind in _wanted(settings):
+      key, name, _ = PHRASES[kind]
+      if key in module.sound_list or len(module.sound_list) >= 16:
+        continue                          # no room: this phrase stays silent for good
       try:
-        phrase = _load_phrase(name, _gain(settings, volume))
+        phrase = _load_phrase(name, _gain(settings, VOLUME))
       except Exception:
         continue                          # a missing or bad file silences its own phrase only
       # An existing file name keeps the stock loader's file list unchanged; the samples are swapped below.
@@ -110,6 +143,8 @@ def _register(owner, settings):
 
 def sound_load(next_call, settings, *args, **kwargs):
   result = next_call(*args, **kwargs)
+  if not _only():
+    return result
   try:
     _register(args[0], settings)
   except Exception:
@@ -119,8 +154,11 @@ def sound_load(next_call, settings, *args, **kwargs):
 
 def sound_alert(next_call, settings, *args, **kwargs):
   result = next_call(*args, **kwargs)
+  if not _only():
+    return result
   _tell(SOUND_CHANNEL, (SOUND_OK if _sound["ok"] else 0) | (SOUND_POTHOLE if POTHOLE in _sound["phrases"] else 0)
-        | (SOUND_SAVED if SAVED in _sound["phrases"] else 0) | (SOUND_AHEAD if AHEAD in _sound["phrases"] else 0))
+        | (SOUND_SAVED if SAVED in _sound["phrases"] else 0) | (SOUND_AHEAD if AHEAD in _sound["phrases"] else 0)
+        | (SOUND_HOLE_SAVED if HOLE_SAVED in _sound["phrases"] else 0))
   if not _sound["ok"]:
     return result
   try:
@@ -137,9 +175,9 @@ def sound_alert(next_call, settings, *args, **kwargs):
         if phrase is not None:
           key = PHRASES[kind][0]
           none = sys.modules[type(owner).__module__].AudibleAlert.none
-          # Over a StarPilot alert: never. The two warnings may also take over from "Speed bump saved",
+          # Over a StarPilot alert: never. The two warnings may also take over from "... saved",
           # which is only information; nothing takes over from a warning.
-          free = owner.current_alert == none or (kind in (POTHOLE, AHEAD) and owner.current_alert == KEY_SAVED)
+          free = owner.current_alert == none or (kind in (POTHOLE, AHEAD) and owner.current_alert in (KEY_SAVED, KEY_HOLE_SAVED))
           if free and owner.loaded_sounds.get(key) is phrase:
             owner.update_alert(key)
   except Exception:
@@ -165,8 +203,9 @@ def _bump_limit(sm, CP, cruise_mps):
   packet = _slow["sock"].receive(non_blocking=True)
   if packet is not None and len(packet) == SLOW.size:
     _slow["packet"] = SLOW.unpack(packet)
-    if _slow["packet"][3] == 0.0:
-      _slow["packet"] = None                # explicit cancel from the service: forget the bump at once
+    if _slow["packet"][3] == 0.0 or _slow["packet"][1] >= LISTED_FROM:
+      _slow["packet"] = None                # explicit cancel from the service: forget the bump at once. (And a second
+                                            # lock: a spot of a downloaded list is never slowed for, whoever asks.)
   if _slow["packet"] is None:
     return None
   stamp, _spot, distance, v_bump, braking = _slow["packet"]
@@ -186,6 +225,8 @@ def bump_speed(next_call, settings, *args, **kwargs):
   stock = next_call(*args, **kwargs)
   if isinstance(settings, dict) and settings.get("bumpSlowdown", True) is not True and settings.get("potholeSlowdown", False) is not True:
     return stock                          # both slowdown switches are off: this hook does nothing at all
+  if not _only():
+    return stock
   if _slow["dead"]:
     _tell(PLAN_CHANNEL, PLAN_DEAD)
     return stock

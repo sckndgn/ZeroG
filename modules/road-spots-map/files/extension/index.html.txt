@@ -21,11 +21,58 @@
 </nav>
 <p id="notice" hidden></p>
 <div id="map" role="application" aria-label="Map of the learned spots"></div>
-<p class="small">Map pictures come from OpenStreetMap, which sees the area you look at. Without internet the list below still works.</p>
+<p class="small">Map pictures come from OpenStreetMap. Without internet the list below still works.</p>
 <main>
   <ol id="list"></ol>
   <button type="button" id="more" hidden>Show more</button>
 </main>
+<section id="copy" aria-labelledby="copy-title" hidden>
+  <h2 id="copy-title">Copy of your spots</h2>
+  <p class="hint">The spots are kept on this device only. A copy lets you bring them back after a reset or on another device.</p>
+  <p class="hint">This is your full list, including spots near your home.</p>
+  <div class="actions">
+    <a id="save-copy" class="linkbutton" href="/copy" download="road-spots-copy.json">Save a copy</a>
+    <button type="button" id="pick-copy">Restore from a copy</button>
+    <input type="file" id="copy-file" accept="application/json,.json" hidden>
+    <button type="button" id="undo-copy" hidden>Undo last restore</button>
+  </div>
+  <p id="copy-note" class="hint" hidden></p>
+  <div id="earlier" hidden>
+    <p id="earlier-text"></p>
+    <div class="actions"><button type="button" id="take-over">Take them over</button></div>
+  </div>
+  <div id="upload" hidden>
+    <h3>Check before restoring</h3>
+    <p id="upload-text"></p>
+    <label class="tick"><input type="checkbox" id="mine"> These are my own spots. If not, the car waits until you've felt each one yourself.</label>
+    <div class="actions">
+      <button type="button" id="apply-copy">Restore</button>
+      <button type="button" id="drop-copy">Cancel</button>
+    </div>
+    <p class="hint">Nothing is replaced: spots this device already knows stay as they are. You can undo the restore until the next drive.</p>
+  </div>
+</section>
+<section id="lists" aria-labelledby="lists-title" hidden>
+  <h2 id="lists-title">Speed bumps from OpenStreetMap</h2>
+  <p class="hint">A list of speed bumps that other people have mapped, for one country. Road Spots announces them, and can slow down for one once your car has felt it; choose that in Galaxy under ZeroG, Installed, Road Spots, Settings. The map is incomplete and a listed bump may be gone.</p>
+  <p id="lists-have"></p>
+  <p id="lists-mode" class="hint"></p>
+  <div class="actions">
+    <label for="country">Country </label>
+    <select id="country"></select>
+    <button type="button" id="lists-get">Download speed bumps</button>
+    <button type="button" id="lists-remove" hidden>Remove them</button>
+    <button type="button" id="lists-refresh">Look for newer lists</button>
+  </div>
+  <p id="lists-job" class="hint" role="status" hidden></p>
+  <p class="hint">Downloading contacts GitHub. It sees this device's internet address and which country you chose, nothing about you or your spots.</p>
+  <div id="passed" hidden>
+    <h3>Listed bumps you passed lately</h3>
+    <p class="hint">If there is no bump at one of these places, mark it. Road Spots then ignores it for good, also after a new download.</p>
+    <ol id="passed-list"></ol>
+  </div>
+  <p class="small">Speed bump data © OpenStreetMap contributors, Open Database License (ODbL).</p>
+</section>
 <p id="toast" role="status" hidden></p>
 <script src="/leaflet.js"></script>
 <script src="/app.js"></script>

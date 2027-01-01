@@ -1,6 +1,7 @@
 """Road Spots service. A background thread reads the motion sensors and GPS, learns spots, and tells soundd
 (voice) and the planner hook (slowdown) what is ahead over two private channels. handle() only reports and
 applies Galaxy actions. Positions never leave this process except as distances."""
+import hashlib
 import json
 import math
 import re
@@ -19,13 +20,21 @@ except ImportError:                       # local simulation loads this file wit
   _spec = importlib.util.spec_from_file_location("road_spots_core", os.path.join(os.path.dirname(__file__), "core.py"))
   core = importlib.util.module_from_spec(_spec)
   _spec.loader.exec_module(core)
+try:
+  from . import mapped
+except ImportError:
+  import importlib.util
+  import os
+  _spec = importlib.util.spec_from_file_location("road_spots_mapped", os.path.join(os.path.dirname(__file__), "mapped.py"))
+  mapped = importlib.util.module_from_spec(_spec)
+  _spec.loader.exec_module(mapped)
 
 VOICE_CHANNEL, SLOW_CHANNEL = "roadSpotsVoice", "roadSpotsSlow"
 # The hooks report back, each on a channel of its own (one sender per channel): monotonic ns, state bits.
 PLAN_CHANNEL, SOUND_CHANNEL = "roadSpotsPlan", "roadSpotsSound"
 STATE = struct.Struct("<QB")
 PLAN_DEAD, PLAN_LIMITING = 2, 4         # bit 1 is always set; the planner hook failed / is lowering the speed right now
-SOUND_OK, SOUND_POTHOLE, SOUND_SAVED, SOUND_AHEAD = 2, 4, 8, 16
+SOUND_OK, SOUND_POTHOLE, SOUND_SAVED, SOUND_AHEAD, SOUND_HOLE_SAVED = 2, 4, 8, 16, 32
 # "Slow down for potholes" (0.5.0, off unless switched on)
 HOLE_PAST_M = 8.0                       # a pothole is behind the car this far past its place (it is often not felt)
 HOLE_HOLD_M = 60.0                      # the next pothole this close: the speed is held, not released in between
@@ -37,13 +46,12 @@ MPH = 0.44704
 STALE_S = 0.5                           # car or control messages older than this: nothing is asked of the planner
 MAX_BACK = 5 / 3.6                      # once above the speed limit of the package, slowing is possible again this far below it
 VOICE = struct.Struct("<QIB")            # monotonic ns, sequence number, kind
-VOICE_POTHOLE, VOICE_SAVED, VOICE_AHEAD = 1, 2, 3
+VOICE_POTHOLE, VOICE_SAVED, VOICE_AHEAD, VOICE_HOLE_SAVED = 1, 2, 3, 4
 SAVED_MAX_S = 6.0                       # "Speed bump saved" is spoken at most this long after the bump was felt
 SAVED_QUIET_S = 2.0                     # ... and not this soon after a pothole warning was sent
 SLOW = struct.Struct("<QIfff")
-ZONE_M = 100.0
 LEARN_PEAK = 3.0
-START_ZONE_M = 150.0                    # a start zone is only placed if the first good position comes this early
+QUIET_MIN_V, QUIET_LEAD = 1.5, True      # an unfelt slowed pass counts from this speed (m/s), also behind another car
 SLOW_REACH_M, SLOW_WAIT_S = 30.0, 40.0   # a bump crossed below 3 m/s: how far and how long it may wait for a good position
 CLEAN_M, CLEAN_S = 2.5, 5.0             # a position is "clean" at this accuracy or better, this long after a GPS dropout
 BLIND_S, BLIND_M = 10.0, 150.0          # how long and how far a bump is approached on the car's speed alone, without GPS
@@ -63,6 +71,20 @@ SPEED_STEP = 2                          # km/h per press of "Slower" / "Faster" 
 # it and reads its edit requests, both under fixed names in ZeroG's storage folder.
 EXPORT_NAME, REQUESTS_NAME = "road-spots.export.json", "road-spots.requests.json"
 REQUEST_ACTIONS = ("confirm", "delete", "as_bump", "as_pothole", "speed")
+# Copies of the list (0.6.0), all in ZeroG's storage folder under fixed names, so they do not depend on where the
+# package was installed from: this list's own copy (what the map's "Save a copy" sends and what a later install
+# finds), a copy found from an earlier install, a copy uploaded through the map, and the mark of the running worker.
+BACKUP_NAME, EARLIER_NAME, RESTORE_NAME, RUNNING_NAME = ("road-spots.backup.json", "road-spots.earlier.json",
+                                                         "road-spots.restore.json", "road-spots.running")
+# Speed bumps from a downloaded list (0.6.1): the list itself (written by the map package, only read here) and the
+# mapped bumps the car passed lately (so the map page can offer "wrong, ignore this one").
+MAPPED_NAME, PASSED_NAME = "road-spots.mapped.bin", "road-spots.mapped-passed.json"
+# There is no choice that slows for a listed bump the car never felt: in the recorded drives one such request in
+# five was for a place the car then did not drive over. A listed bump is only ever announced.
+MAPPED_MODES = {"Voice only": "voice", "Slow down after I've felt it once": "felt"}
+PASSED_KEEP = 30
+RESTORE_KEEP_S = 600.0                  # an uploaded copy that is not applied is deleted after this, or when a drive starts
+IDLE_TEXT = "Another Road Spots is already running; this one is idle"
 # Road clips (optional): where the last felt pass of a spot is in the small road recording. The clips worker cuts.
 PASSES_NAME, CLIPS_NAME = "road-spots.passes.json", "road-spots.clips.json"
 VIDEO_TOPIC, VIDEO_FPS, VIDEO_FRAMES = "qNarrowRoadEncodeIdx", 20, 1200   # 20 pictures a second, 1,200 in a one-minute file
@@ -70,29 +92,40 @@ ROUTE_FORM = re.compile(r"[0-9a-f]{8}--[0-9a-f]{10}\Z")
 RUNTIME = None
 
 
+class Both:
+  """The learned list and the loaded part of the downloaded one, for a search."""
+  def __init__(self, learned, listed):
+    self.learned, self.listed = learned, listed
+
+  def near(self, lat, lon):
+    yield from self.learned.near(lat, lon)
+    yield from self.listed.near(lat, lon)
+
+
 class Runtime:
   def __init__(self, context):
     s = context.settings
     self.learn = s.get("learn", True)
-    self.home_zone = s.get("homeZone", True)
-    self.voice = s.get("potholeVoice", True)
-    self.saved_voice = s.get("savedVoice", False) is True
+    # Two menus (0.6.1): which spots are announced ahead, and which are announced when they are saved. A choice
+    # names what it covers, so a later choice with more kinds in it still reads correctly here.
+    warn, saved = self.choice(s, "voiceWarnings", "Potholes"), self.choice(s, "savedVoice", "Off")
+    self.voice, self.bump_voice = "pothole" in warn, "bump" in warn
+    self.saved_voice, self.hole_saved_voice = "bump" in saved, "pothole" in saved
     self.warn_s = float(s.get("potholeWarnSeconds", 4))
     self.min_peak = s.get("potholeMinPeak", 60) / 10.0
     self.pothole_passes = int(s.get("potholeMinPasses", 2))
     self.slow = s.get("bumpSlowdown", True)
     # "Works below this speed": one slider per unit, and StarPilot's own unit choice says which one is read (run()
     # asks; until then, and if that fails, the lower of the two). A number is never read in the other unit.
-    self.max_kph, self.max_mph = self.number(s, "bumpMaxKph", 70, 30, 130), self.number(s, "bumpMaxMph", 45, 20, 80)
-    self.metric, self.vmax, self.fast = True, min(self.max_kph * KPH, self.max_mph * MPH), False
-    self.bump_voice = s.get("bumpVoice", False) is True
+    # "Works below this speed": one menu in km/h with the mph value beside it, the same limit in every unit
+    limit = re.match(r"([0-9]{2,3}) km/h", self.choice(s, "bumpMax", "70 km/h (43 mph)", lower=False))
+    self.metric, self.vmax, self.fast = True, (min(max(int(limit.group(1)), 30), 130) if limit else 70) * KPH, False
     self.hole_slow = s.get("potholeSlowdown", False) is True
     self.hole_speed = self.number(s, "potholeSpeedKph", 30, 20, 50) * KPH
     # the present stretch of slowing for potholes: its first pothole, where it last slowed the car, where and how
     # fast the last slowed pothole was passed, where the last known pothole was passed, and "given up"
     self.hole = dict(run=None, active=-1e9, last=None, last_v=0.0, seen=-1e9, quit=False)
     self.bump_passes = int(s.get("bumpMinPasses", 1))
-    self.override = s.get("bumpSpeedOverrideKph", 0) * KPH
     self.fallback = s.get("bumpFallbackKph", 20) * KPH
     self.braking = BRAKING.get(s.get("bumpBraking"), 0.4)
     self.comfort = COMFORT.get(s.get("bumpComfort"))
@@ -123,13 +156,15 @@ class Runtime:
     # from the GPS heading: raw = integral of the axis, num/den = offset, heading = integral with the offset removed.
     self.yaw = dict(raw=0.0, num=0.0, den=0.0, prev=None, last=None, up=1.0)
     self.heading = 0.0
-    self.resume = self.promote = None    # (time, target) lost while slowing; (time, spot id) of a second bump already slowing
+    self.resume = self.promote = self.carry = None    # (time, target) lost while slowing; (time, spot id) of a second bump already slowing
     self.seq, self.voice_left, self.voice_packet = 0, 0, None
-    self.voice_kind, self.spoke, self.new_bump = VOICE_POTHOLE, -1e9, None
+    self.voice_kind, self.spoke, self.new_bump, self.new_hole = VOICE_POTHOLE, -1e9, None, None
+    if self.store.zones:
+      self.store.zones, self.store.dirty = [], True    # private zones are gone (0.6.1): not used, dropped at the next save
     self.announced = {}
     self.target = None                   # bump being approached: dict(spot, armed, refused, vmin, system, lead)
     self.stats = dict(bumps=0, potholes=0, warned=0, asked=0, slowed=0, refused=0)
-    self.road, self.status, self.error = "", "Starting", ""
+    self.road, self.card, self.status, self.error = "", "None ahead", "Starting", ""
     self.seen, self.inputs_ok = {}, True  # topic -> (its last stamp, when that stamp was first seen); all of them fresh
     self.review, self.saved_at, self.save_errors, self.faults = 0, time.monotonic(), 0, 0
     self.acting_since = time.monotonic()
@@ -140,12 +175,51 @@ class Runtime:
     self.route, self.route_tries = None, 0
     self.passes, self.passes_due = {}, False   # spot id -> [route, segment, picture, speed, clock time] of its last felt pass
     self.clip_text, self.clip_read = "", -1e9
+    choice = s.get("mappedBumps", "Voice only")
+    self.mapmode = MAPPED_MODES.get(choice, "off") if type(choice) is str else "off"
+    self.mapfile, self.mapstamp, self.maptiles, self.mapstore, self.mapchecked = None, None, {}, None, -1e9
+    self.passed = {}                     # mapped bumps passed lately: id -> [lat, lon, heading, time of day]
+    self.backup_due = True               # the copy under the fixed name is written on the first parked check
+    self.earlier = None                  # summary of a copy from an earlier install that can be taken over
+    self.upload = None                   # the uploaded copy being offered: dict(stamp, seen, sha, doc, sums)
+    self.copy_note, self.copy_checked = "", -1e9
+    self.job = None                      # reading, checking and merging a copy take too long for one call: a thread does it
+    self.before = self.store.path + ".before" if self.store.path else None   # the list from before the last restore
+    self.idle, self.running_fd = False, None
+    self.claim()
+    if self.mapmode != "off" and not self.idle:
+      self.passed_in()
     self.thread = threading.Thread(target=self.run, daemon=True)
     self.thread.start()
+
+  def claim(self):
+    """Only one Road Spots may work on a device. The same package installed from two sources gets two workers;
+    both would send every warning and slowdown. The first holds a lock on a file in the storage folder for as
+    long as it lives; one that cannot get it stays idle and says so."""
+    if not self.shared:
+      return
+    try:
+      import fcntl
+      os.makedirs(self.shared, mode=0o700, exist_ok=True)
+      fd = os.open(os.path.join(self.shared, RUNNING_NAME), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+      try:
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)   # held by the process: ZeroG runs every worker in its own
+        self.running_fd = fd
+      except OSError:
+        os.close(fd)
+        self.idle = True
+    except (OSError, ImportError):
+      pass                                 # no lock to be had: work as before
 
   # ---- filters the user controls
   def pothole_ok(self, s):
     return s["kind"] == core.POTHOLE and (s["conf"] == 1 or (s["n"] >= self.pothole_passes and s["peak"] >= self.min_peak))
+
+  @staticmethod
+  def choice(settings, name, default, lower=True):
+    value = settings.get(name, default)
+    value = value if type(value) is str and len(value) <= 64 else default
+    return value.lower() if lower else value
 
   @staticmethod
   def number(settings, name, default, low, high):
@@ -153,7 +227,23 @@ class Runtime:
     return float(value) if type(value) in (int, float) and low <= value <= high else float(default)
 
   def bump_ok(self, s):
-    return s["kind"] == core.BUMP and not self.bump_wait(s)
+    if s.get("mapped"):
+      return bool(s.get("paths")) and not self.shadowed(s)    # a list is only loaded when its menu is not "Off"
+    if s["kind"] != core.BUMP:
+      return False
+    if self.mapstore is not None and s["conf"] == 0 and bool(s.get("map")) != self.in_list(s):
+      # the mark "also in the downloaded list" follows the list that is loaded now (the car is near this bump)
+      if s.pop("map", None) is None:
+        s["map"] = 1
+      self.store.dirty = True
+    return not self.bump_wait(s)
+
+  def in_list(self, s):
+    """Is there a bump of the downloaded list at learned spot s (same place and direction)?"""
+    store = self.mapstore
+    return store is not None and any(core.bdiff(m["hdg"], s["hdg"]) <= store.HEADING
+                                     and math.hypot(*core.offset_m(m["lat"], m["lon"], s["lat"], s["lon"])) <= store.RADIUS
+                                     for m in store.near(s["lat"], s["lon"]))
 
   def bump_wait(self, s):
     """Why the car does not slow for bump s yet, in the words the review page shows; "" when it does.
@@ -161,17 +251,22 @@ class Runtime:
     overrules the driver's own fast pass; the setting for every bump does not."""
     if not s.get("paths"):
       return "not slowed for: no approach stored yet"
-    if s["conf"] != 1:
+    if self.store.held(s):
+      return "not slowed for: from a copy, not felt here yet"
+    # in the downloaded list and felt here once: two independent signs, no further drives needed
+    if s["conf"] != 1 and not (s.get("map") and self.mapmode == "felt" and self.mapfile is not None and self.mapfile.ok):
       more = max(self.bump_passes - self.store.bump_drives(s), self.store.waits(s))
       if more > 0:
         return "not slowed for: needs %d more drive%s" % (more, "" if more == 1 else "s")
     if self.store.driver_fast(s) and not self.store.own_speed(s):
       return "not slowed for: you pass at " + self.speed_text(s["v"])
+    if self.store.quiet(s):
+      return "not slowed for: not felt lately"
     return ""
 
   def hole_ok(self, s):
     """A pothole the car may slow for: one that would be announced, with a stored approach."""
-    return self.hole_slow and bool(s.get("paths")) and self.pothole_ok(s)
+    return self.hole_slow and bool(s.get("paths")) and self.pothole_ok(s) and not self.store.held(s)
 
   def pass_speed(self, s):
     """The speed to cross spot s at. A pothole: the speed set for it, else the setting; never the driver's
@@ -181,7 +276,25 @@ class Runtime:
     return min(max(self.store.own_speed(s) or self.hole_speed, 8 * KPH), 50 * KPH)
 
   def slows(self, s):
+    if s.get("mapped"):
+      return False                           # a bump of a downloaded list is never slowed for; see MAPPED_MODES
     return self.slow if s["kind"] == core.BUMP else self.hole_slow
+
+  def says(self, s):
+    """Is "Speed bump ahead" said for bump s? A learned one: the switch. One from a downloaded list: always
+    (a list is only loaded when its menu is not Off)."""
+    return True if s.get("mapped") else self.bump_voice
+
+  def shadowed(self, m):
+    """A bump of the downloaded list counts once, and what this car learned or its user decided wins: it is left
+    out where the learned list has a spot the user decided about (confirmed, removed, also as a pothole), a bump
+    that already counts, or a bump the driver passes fast."""
+    for t in self.store.near(m["lat"], m["lon"]):
+      if (core.bdiff(t["hdg"], m["hdg"]) <= self.store.HEADING
+          and math.hypot(*core.offset_m(t["lat"], t["lon"], m["lat"], m["lon"])) <= self.store.RADIUS):
+        if t["conf"] != 0 or (t["kind"] == core.BUMP and (not self.bump_wait(t) or (self.store.driver_fast(t) and not self.store.own_speed(t)))):
+          return True
+    return False
 
   def speed_text(self, v):
     return "%d km/h" % round(v / KPH) if self.metric else "%d mph" % round(v / MPH)
@@ -191,8 +304,8 @@ class Runtime:
 
   def bump_speed(self, s):
     own = self.store.own_speed(s)          # set by the user for this bump: before everything else, never changed here
-    v = own or self.override or s.get("v") or self.fallback   # a learned speed above 40 km/h is cut to 40 below
-    if not own and not self.override and self.comfort and s.get("vc"):
+    v = own or s.get("v") or self.fallback   # a learned speed above 40 km/h is cut to 40 below
+    if not own and self.comfort and s.get("vc"):
       v = min(v, s["vc"])
     return min(max(v, 8 * KPH), 40 * KPH)
 
@@ -200,7 +313,7 @@ class Runtime:
     """Where bump_speed() takes its value from, in the words the review page shows."""
     if self.store.own_speed(s):
       return "set by you"
-    return "setting for every bump" if self.override else "learned" if s.get("v") else "default"
+    return "learned" if s.get("v") else "default"
 
   @staticmethod
   def drive_id():
@@ -220,6 +333,8 @@ class Runtime:
 
   # ---- sensor thread
   def run(self):
+    if self.idle:
+      return
     try:
       from openpilot.cereal import messaging
       acc = messaging.sub_sock("accelerometer", conflate=False)
@@ -249,9 +364,9 @@ class Runtime:
         from openpilot.common.params import Params
         metric = Params().get_bool("IsMetric")
         if type(metric) is bool:
-          self.metric, self.vmax = metric, (self.max_kph * KPH if metric else self.max_mph * MPH)
+          self.metric = metric
       except Exception:
-        pass                               # unit unknown: the lower of the two limits stays, texts in km/h
+        pass                               # unit unknown: texts in km/h
       failures = 0
       while True:
         start = time.monotonic()
@@ -309,7 +424,7 @@ class Runtime:
       return
     now = time.monotonic()
     late = now - self.trip_at > HOOK_WAIT_S
-    for name, wanted in (("sound", self.voice or self.saved_voice or self.bump_voice),
+    for name, wanted in (("sound", self.voice or self.saved_voice or self.bump_voice or self.hole_saved_voice),
                          ("plan", (self.slow or self.hole_slow) and not self.note)):
       if not wanted:
         continue
@@ -318,7 +433,7 @@ class Runtime:
       if name == "sound":
         if live and not got[1] & SOUND_OK:
           self.trouble[name] = "Voice is off: the sound part failed"
-        elif live and ((self.voice and not got[1] & SOUND_POTHOLE) or (self.saved_voice and not got[1] & SOUND_SAVED)
+        elif live and ((self.voice and not got[1] & SOUND_POTHOLE) or (self.saved_voice and not got[1] & SOUND_SAVED) or (self.hole_saved_voice and not got[1] & SOUND_HOLE_SAVED)
                        or (self.bump_voice and not got[1] & SOUND_AHEAD)):
           self.trouble[name] = "A voice phrase could not be loaded"
         elif live:
@@ -521,15 +636,19 @@ class Runtime:
   def learned(self, kind, lat, lon, hdg, strength, path, t=None, v=None):
     try:
       with self.lock:
-        if self.home_zone and self.store.in_zone(lat, lon, ZONE_M):
-          return None
         first = self.store.next_id
+        counted = {s["id"] for s in self.store.near(lat, lon) if self.pothole_ok(s)} if kind == core.POTHOLE else ()
         holes = {s["id"] for s in self.store.near(lat, lon) if s["kind"] == core.POTHOLE} if kind == core.BUMP else ()
         spot = self.store.observe(kind, lat, lon, hdg, strength, self.drive, now=self.wall(), path=path, v=v)
         self.felt[spot["id"]] = self.last_now
+        if kind == core.BUMP and spot["kind"] == core.BUMP and "map" not in spot and self.in_list(spot):
+          spot["map"] = 1
         if t is not None and kind == core.BUMP and spot["kind"] == core.BUMP and (spot["id"] >= first or spot["id"] in holes):
           self.new_bump = t                # a bump that was not known before, or was known as a pothole until now:
                                            # lookahead() may say so
+        if t is not None and kind == core.POTHOLE and spot["conf"] == 0 and spot["id"] not in counted and self.pothole_ok(spot):
+          self.new_hole = t                # a pothole that counts for a warning from now on (enough drives, strong
+                                           # enough): said once, not at the first shake
     except Exception:
       self.learn_errors += 1               # a fault while learning must never stop warnings and slowdowns
       return None
@@ -618,10 +737,6 @@ class Runtime:
     if p is not None:
       if not self.started:
         self.started = True
-        # After a late first fix the car is already somewhere on the road: no start zone there.
-        if self.home_zone and self.odo - self.trip_odo < START_ZONE_M:
-          with self.lock:
-            self.store.add_zone(p[0], p[1], ZONE_M)
       if not self.trail or self.odo - self.trail[-1][1] >= 5.0:
         self.trail.append((now, self.odo, p[0], p[1], p[2], v, p[4]))
         for e in self.events:
@@ -636,8 +751,13 @@ class Runtime:
         skip = set(self.done)
         if self.target is not None:
           skip.add(self.target["spot"]["id"])
+        # While a spot is being approached, the second place is for the nearest spot the car SLOWS for (0.6.1):
+        # a spot that is only announced (a bump of the downloaded list, or a learned bump with its slowdown
+        # switched off) must never keep one the car slows for out of sight, however many lie before it.
+        second = self.bump_ok if self.target is None else (lambda s: self.slows(s) and self.bump_ok(s))
         with self.lock:
-          pothole, bump = core.ahead_both(self.store, p[0], p[1], p[2], v, self.pothole_ok, self.bump_ok,
+          both = self.store if self.mapstore is None else Both(self.store, self.mapstore)
+          pothole, bump = core.ahead_both(both, p[0], p[1], p[2], v, self.pothole_ok, second,
                                           bump_horizon=min(250.0, max(150.0, reach)), skip=skip,
                                           hole_ok=self.hole_ok if self.hole_slow else None)
         self.found = (pothole, bump)
@@ -659,6 +779,13 @@ class Runtime:
         self.seq += 1
         self.voice_left = 4
         self.voice_kind = VOICE_SAVED
+    # "Pothole saved": the same rules, and it gives way to "Speed bump saved" of the same moment
+    if self.new_hole is not None:
+      felt, self.new_hole = self.new_hole, None
+      if self.hole_saved_voice and not self.voice_left and 0.0 <= now - felt <= SAVED_MAX_S and now - self.spoke > SAVED_QUIET_S:
+        self.seq += 1
+        self.voice_left = 4
+        self.voice_kind = VOICE_HOLE_SAVED
     if self.hole_slow:
       # A stretch of slowing for potholes ends when the car has not been slowed for one for HOLE_HOLD_M. One that
       # goes on for ROUGH_MAX_M is given up: no slowing for potholes until ROUGH_FREE_M without a known one.
@@ -678,7 +805,10 @@ class Runtime:
     # speed limit. It shares the 10 s gap with the pothole warning and comes first when both are due.
     tg = self.target
     # A bump that is refused as too close to slow for is said at once: the driver has to do it.
-    if (self.bump_voice and tg is not None and tg["spot"]["kind"] == core.BUMP and not self.fast and tg["d"] > 5.0
+    # A bump of a downloaded list that lies round a corner (a side street just off the road the car is on) is only
+    # said once the car heads its way: nobody has driven that approach, so going straight on is as likely.
+    if (tg is not None and tg["spot"]["kind"] == core.BUMP and self.says(tg["spot"]) and not self.fast and tg["d"] > 5.0
+        and not (tg["spot"].get("mapped") and core.bdiff(tg["cur"], tg["spot"]["hdg"]) > CORNER_DEG)
         and (tg["d"] <= self.warn_s * v or tg.get("bit") or (tg["refused"] and tg["acting"])) and now - self.announced.get(("b", tg["spot"]["id"]), -1e9) > 60.0
         and not 0.0 <= now - self.spoke < POTHOLE_GAP_S and v >= 3.0):
       self.announced[("b", tg["spot"]["id"])] = now
@@ -752,10 +882,20 @@ class Runtime:
       if cleared:
         tg["felt"] = felt[-1]
       passed = cleared or tg["d"] < (-HOLE_PAST_M if hole else -15.0)
+      if not passed and spot.get("mapped") and tg["d"] < -1.0 and tg["next"] is not None and 0.0 < tg["d"] + tg["next"]["gap"] <= 16.0:
+        # A bump of the list just behind the car, and one the car slows for close after it: the place is handed
+        # on now, so that one is the target when the car reaches it (counted, learned from, judged as always).
+        passed = True
       if (passed or turned or tg["off"] > 1.0 or tg["blind"] > BLIND_S or tg["blind_m"] > BLIND_M
           or now - tg["seen"] > 30.0):
         if passed:
           self.done[spot["id"]] = (now, self.odo)
+          if spot.get("mapped"):
+            self.stats["mapped"] = self.stats.get("mapped", 0) + 1
+            self.passed.pop(spot["id"], None)
+            self.passed[spot["id"]] = [spot["lat"], spot["lon"], spot["hdg"], int(self.wall())]
+            while len(self.passed) > PASSED_KEEP:
+              self.passed.pop(next(iter(self.passed)))
           # "slowed" (0.5.0) is a slowdown that happened: the limit had reached the car's speed, the system drove
           # all the way, the planner hook did not say it was not limiting, and the car came down by 1 m/s or more
           # to within 1.5 m/s of the asked speed at the spot. ("asked" counts the requests, as "slowed" did before.)
@@ -767,6 +907,8 @@ class Runtime:
         nxt = tg["next"]
         if nxt is not None and nxt["go"] and tg["d"] + nxt["gap"] > 0.0:
           self.promote = (now, nxt["spot"]["id"])
+        # the spot behind this one stays the second one of whatever is approached next (see new_target)
+        self.carry = (now, nxt, tg["d"] + nxt["gap"]) if nxt is not None and tg["d"] + nxt["gap"] > 0.0 else None
         self.finish_pass(tg, now)
         if hole and passed:
           h = self.hole
@@ -810,11 +952,27 @@ class Runtime:
     nearest = min([x for x in (pothole, (tg["d"], tg["spot"]) if tg and tg["d"] > 0 else bump) if x], key=lambda x: x[0], default=None)
     if nearest is None:
       self.road = self.trouble.get("plan", "")
+      self.card = "NOT slowing" if self.road else "None ahead"
     else:
       nxt = tg["next"] if tg else None
-      self.road = ("Bump " if nearest[1]["kind"] == core.BUMP else "Pothole ") + self.dist_text(nearest[0]) + (
+      self.road = (("Bump (OpenStreetMap) " if nearest[1].get("mapped") == "OpenStreetMap" else "Bump (list) " if nearest[1].get("mapped") else "Bump ")
+                   if nearest[1]["kind"] == core.BUMP else "Pothole ") + self.dist_text(nearest[0]) + (
         ": slowing to " + self.speed_text(self.pass_speed(nearest[1])) if nxt is not None and nxt["spot"] is nearest[1] and nxt["go"]
         and tg.get("bit") and tg["acting"] and "plan" not in self.trouble else self.road_state(tg if tg and tg["spot"] is nearest[1] else None))
+      self.card = self.card_text(nearest[1]["kind"], nearest[0], self.road)
+
+  def card_text(self, kind, d, state):
+    """The road card. StarPilot's card has room for about 11 letters on either screen (94 px at 14 px on a
+    comma 4) and cuts the rest, so: what the car does and how far. The long text (self.road) stays for the tests."""
+    if "NOT slowing" in state:
+      return "NOT slowing"                 # it should slow and does not: the reason is on the Galaxy card
+    if self.metric:
+      far = "%d m" % min(990, round(d / 10) * 10)
+    else:
+      feet = round(d / 0.3048 / 50) * 50
+      far = "%d ft" % feet if feet < 1000 else "%.1f mi" % min(9.9, d / 1609.344)
+    slowing = ": slowing to " in state or ": will slow to " in state
+    return ("Slow " if slowing else "Bump " if kind == core.BUMP else "Hole ") + far
 
   def road_state(self, tg):
     """The second half of the road card for a bump: slowing, or not slowing and why. Short enough for a glance."""
@@ -844,8 +1002,8 @@ class Runtime:
     """Spots the car is driving over (see core.passing): when one is 20 m and 4 s behind and was not felt, that
     is a clean pass for it, if nothing speaks against judging: GPS stayed good, the speed over the spot was within
     70-130% of the speed it was last felt at (a bump the car slows for is not judged at a speed it was never felt
-    at), the car never dropped to walking pace, not above the package's speed limit for a bump, not in a private
-    zone, no slow bump still waiting for its place. Once per spot and drive."""
+    at), the car never dropped to walking pace, not above the package's speed limit for a bump,
+    no slow bump still waiting for its place. Once per spot and drive."""
     for key, w in list(self.watch.items()):
       w["lo"], w["hi"] = min(w["lo"], v), max(w["hi"], v)
       if w["cross"] is None and self.odo >= w["at"]:
@@ -863,7 +1021,7 @@ class Runtime:
           or any(e["held"] is not None for e in self.events)):
         continue
       with self.lock:
-        if s["conf"] == 0 and not (self.home_zone and self.store.in_zone(s["lat"], s["lon"], ZONE_M)):
+        if s["conf"] == 0:
           if self.store.clean_pass(s):
             self.stats["gone"] = self.stats.get("gone", 0) + 1
 
@@ -878,6 +1036,13 @@ class Runtime:
     first, self.promote = self.promote, None
     if first is not None and first[1] == bump[1]["id"] and 0.0 <= now - first[0] <= RESUME_S:
       tg["easy"] = True                    # the car was already slowing for it as the second bump
+    carry, self.carry = self.carry, None
+    if (carry is not None and carry[1]["spot"] is not bump[1] and 0.0 <= now - carry[0] <= RESUME_S and carry[2] > bump[0]
+        and carry[1]["spot"]["id"] not in self.done and self.slows(carry[1]["spot"])):
+      # Between the spot just passed and the one the car slows for lies another that is only announced: it is the
+      # new target, and the slowdown for the one behind it goes on as it was (go, braking), not started afresh.
+      nxt = tg["next"] = carry[1]
+      nxt["gap"], nxt["miss"] = carry[2] - bump[0], 0.0
     return tg
 
   def approach(self, sm, tg, v, mono, pubs):
@@ -1008,13 +1173,31 @@ class Runtime:
     pubs[1].send(SLOW.pack(mono, best[1], best[2], best[3], best[4]))   # the lower of the two limits
 
   def finish_pass(self, tg, now):
-    if tg["d"] >= 12.0 or tg["vmin"] is None or tg["lead"] or tg["spot"]["kind"] != core.BUMP:
+    if tg["d"] >= 12.0 or tg["vmin"] is None or tg["spot"]["kind"] != core.BUMP:
       return                               # nothing is learned from a pass over a pothole
     with self.lock:
       spot = tg["spot"]
+      if not spot.get("mapped"):
+        if tg.get("felt") is not None or self.felt.get(spot["id"], -1e9) >= tg["start"]:
+          self.store.unfelt(spot, True)
+        elif (tg["system"] and tg["counted"] and tg["d"] < -15.0 and tg["vmin"] >= QUIET_MIN_V and self.bad_fix < tg["start"]
+              and (QUIET_LEAD or not tg["lead"])):
+          # The car slowed for it and drove right over it, never at walking pace, with good GPS all the way, and
+          # nothing was felt. A car ahead does not keep the sensor from feeling a bump, so such a pass counts.
+          self.store.unfelt(spot, False)
+      if tg["lead"]:
+        return                             # the speed was the other car's: nothing about speed is learned
+      if spot.get("mapped"):
+        # A bump of the downloaded list: nothing is stored in the list. When this car has felt it, its own record
+        # of the bump learns the driver's speed as usual; the comfort rule waits until that record is the target.
+        spot = next((t for t in self.store.near(spot["lat"], spot["lon"]) if t["kind"] == core.BUMP and t["conf"] >= 0
+                     and core.bdiff(t["hdg"], spot["hdg"]) <= self.store.HEADING
+                     and math.hypot(*core.offset_m(t["lat"], t["lon"], spot["lat"], spot["lon"])) <= self.store.RADIUS), None)
+        if spot is None or tg["system"]:
+          return
       if not tg["system"]:
         self.store.manual_speed(spot, tg["vmin"], self.drive)   # the driver set the speed: remember it
-      elif self.comfort and tg["counted"] and not self.override and not self.store.own_speed(spot) and tg.get("felt") is not None:
+      elif self.comfort and tg["counted"] and not self.store.own_speed(spot) and tg.get("felt") is not None:
         # The car drove it. If it shook harder than the chosen comfort level, take this bump 10% slower next
         # time, but never below 70% of the driver's own speed (or of the fallback) and never below 10 km/h.
         shake = max((p for t, p in self.shakes if abs(t - tg["felt"]) <= 1.5), default=0.0)
@@ -1031,11 +1214,16 @@ class Runtime:
       ok = False
     self.saved_at = time.monotonic()
     self.save_errors = 0 if ok else self.save_errors + 1
+    self.backup_due = True
     return ok
 
   # ---- called from handle()
   def trip(self, driving):
+    if self.idle:
+      return
     if driving and not self.driving:
+      self.drop_upload()                   # nothing of a restore is left open across a drive: no upload, no undo
+      self.forget_before()
       self.drive, self.started, self.trip_odo = self.drive_id(), False, self.odo
       self.stats = dict(bumps=0, potholes=0, warned=0, asked=0, slowed=0, refused=0)
       self.seen, self.inputs_ok = {}, True
@@ -1045,25 +1233,24 @@ class Runtime:
       self.searched, self.found, self.done = 0.0, (None, None), {}
       self.recent.clear()
       self.events = []
-      self.bad_fix, self.heading, self.resume, self.promote = -1e9, 0.0, None, None
+      self.bad_fix, self.heading, self.resume, self.promote, self.carry = -1e9, 0.0, None, None, None
       self.watch, self.judged, self.felt, self.fast = {}, set(), {}, False
       self.hole = dict(run=None, active=-1e9, last=None, last_v=0.0, seen=-1e9, quit=False)
       self.trouble, self.trip_at = {}, time.monotonic()
-      self.spoke, self.new_bump = -1e9, None
+      self.spoke, self.new_bump, self.new_hole = -1e9, None, None
       if self.hook:
         self.hook.clear()
       self.frame, self.route, self.route_tries = None, None, 0
       self.yaw.update(raw=0.0, num=0.0, den=0.0, prev=None, last=None)
     if not driving and self.driving:
-      last = self.fixes[-1] if self.fixes else None
       with self.lock:
-        if self.home_zone and last and last[5]:
-          self.store.add_zone(last[1], last[2], ZONE_M)
         self.save()
+        if self.mapmode != "off":
+          self.passed_out()
       self.export_due = True
       self.fixes.clear()
       self.trail.clear()
-      self.target, self.road, self.events = None, "", []
+      self.target, self.road, self.card, self.events = None, "", "None ahead", []
     self.driving = driving
 
   # ---- exchange with the map package (parked only, called from report())
@@ -1095,8 +1282,19 @@ class Runtime:
         own = {str(s["id"]): round(min(max(s.get("v") or 0.0, 0.0), 40 * KPH) / KPH) for s in self.listed()
                if s["kind"] == core.BUMP and self.store.own_speed(s)}
         fresh = [s["id"] for s in self.listed() if s["kind"] == core.BUMP and not self.store.own_speed(s) and not s.get("v")]
-        json.dump({"version": 1, "time": int(self.wall()), "override": round(self.override / KPH), "spots": rows,
-                   "own": own, "fresh": fresh}, f, separators=(",", ":"))
+        def pick(sums, mine=True):
+          return dict({k: sums[k] for k in ("new", "known", "filled", "never", "full", "bad", "total")}, held=0 if mine else sums["strange"])
+        up = self.upload
+        json.dump({"version": 1, "time": int(self.wall()), "override": 0, "spots": rows,
+                   "own": own, "fresh": fresh,
+                   "copy": {"upload": None if up is None else dict(sha=up["sha"], same=up["same"], mine=pick(up["sums"]), other=pick(up["sums"], False)),
+                            "earlier": pick(self.earlier) if self.earlier else None, "undo": self.can_undo(),
+                            "note": self.copy_note[:100], "room": max(0, self.store.limit * 9 // 10 - len(self.store.spots))},
+                   # the downloaded list: what this package makes of it, and the list's bumps passed lately
+                   "mapped": {"mode": self.mapmode, "ok": bool(self.mapfile and self.mapfile.ok),
+                              "why": self.mapfile.why if self.mapfile else "", "spots": self.mapfile.count if self.mapfile and self.mapfile.ok else 0,
+                              "passed": [[k] + v for k, v in self.passed.items()]}},
+                  f, separators=(",", ":"))
       os.replace(path + ".tmp", path)
     except (OSError, ValueError, TypeError):
       self.export_due = True               # tried again on a later call
@@ -1185,6 +1383,15 @@ class Runtime:
     by_id = {s["id"]: s for s in self.listed()}
     changed = False
     for r in rows:
+      if type(r) is dict and r.get("action") in ("restore", "undo_restore", "take_over", "drop_upload", "ignore_mapped"):
+        name = r["action"]
+        ok = (self.restore(r.get("sha"), r.get("mine") is True) if name == "restore" else self.undo() if name == "undo_restore"
+              else self.take_over() if name == "take_over" else self.ignore(r.get("id")) if name == "ignore_mapped"
+              else (self.drop_upload() or True))
+        self.requests_done += ok
+        self.requests_bad += not ok
+        by_id = {s["id"]: s for s in self.listed()}
+        continue
       if type(r) is not dict or type(r.get("id")) is not int or r.get("action") not in REQUEST_ACTIONS:
         self.requests_bad += 1
         continue
@@ -1211,16 +1418,280 @@ class Runtime:
       self.save()
     self.export_due = True
 
+  # ---- speed bumps from a downloaded list
+  def map_open(self):
+    """Open the list when it is new or changed (looked at every 20 s; a download replaces the file whole)."""
+    if time.monotonic() - self.mapchecked < 20.0:
+      return
+    self.mapchecked = time.monotonic()
+    try:
+      st = os.lstat(os.path.join(self.shared, MAPPED_NAME))
+      stamp = (st.st_mtime_ns, st.st_size) if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() else None
+    except (OSError, TypeError):
+      stamp = None
+    if stamp != self.mapstamp:
+      self.mapstamp, self.maptiles, self.mapstore = stamp, {}, None
+      self.mapfile = mapped.MapFile(os.path.join(self.shared, MAPPED_NAME)) if stamp else None
+      self.export_due = True
+
+  def map_tiles(self, lat, lon):
+    """Keep the tile of the car and its eight neighbours loaded (about 3 x 2 km); nothing else of the list is in
+    memory. A tile that stays loaded keeps its spot records, so a bump being approached stays the same object."""
+    f = self.mapfile
+    if f is None or not f.ok:
+      return
+    col, row = int(math.floor((lon + 180.0) / mapped.TILE + 1e-9)), int(math.floor((lat + 90.0) / mapped.TILE + 1e-9))
+    want = [((col + i) << 16) | (row + j) for i in (-1, 0, 1) for j in (-1, 0, 1) if 0 <= col + i < 36000 and 0 <= row + j < 18000]
+    if self.mapstore is not None and set(want) == set(self.maptiles):
+      return
+    self.maptiles = {k: self.maptiles[k] if k in self.maptiles else f.tile(k) for k in want}
+    store = core.SpotStore(None)
+    store.spots = [s for k in want for s in self.maptiles[k]]
+    store._index()
+    self.mapstore = store                  # one assignment: the sensor thread sees the old or the new one
+
+  def passed_in(self):
+    raw, _ = self.read_file(PASSED_NAME, 16384) if self.shared else (None, None)
+    try:
+      rows = json.loads(raw)["passed"] if raw else []
+      for r in rows[-PASSED_KEEP:]:
+        if (type(r) is list and len(r) == 5 and type(r[0]) is int and r[0] >= mapped.FIRST_ID and all(type(x) in (int, float) and x == x for x in r[1:])
+            and -90 <= r[1] <= 90 and -180 <= r[2] <= 180 and 0 <= r[3] < 360):
+          self.passed[r[0]] = [r[1], r[2], r[3], int(r[4])]
+    except (ValueError, KeyError, TypeError, RecursionError):
+      pass
+
+  def passed_out(self):
+    if self.shared_ok():
+      core.write_json(os.path.join(self.shared, PASSED_NAME), {"version": 1, "passed": [[k] + v for k, v in self.passed.items()]}, 0o600)
+
+  def ignore(self, number):
+    """"Wrong, ignore this one" for a bump of the list that was passed lately: a removed mark of the user's at its
+    place in the learned list. It outlasts every new download, and it is in the backup like every removed mark."""
+    row = self.passed.pop(number, None) if type(number) is int else None
+    if row is None:
+      return False
+    lat, lon, hdg = row[:3]
+    for t in self.store.near(lat, lon):
+      if (t["kind"] == core.BUMP and core.bdiff(t["hdg"], hdg) <= self.store.HEADING
+          and math.hypot(*core.offset_m(t["lat"], t["lon"], lat, lon)) <= self.store.RADIUS):
+        t["conf"] = -1
+        break
+    else:
+      s = dict(id=self.store.next_id, kind=core.BUMP, lat=round(lat, 6), lon=round(lon, 6), hdg=round(hdg) % 360, n=0, conf=-1,
+               peak=0.0, v=0.0, obs=[[round(lat, 6), round(lon, 6), round(hdg) % 360]], drive="", t=int(self.wall()))
+      self.store.next_id += 1
+      self.store.spots.append(s)
+      self.store._index()
+    self.store.dirty = True
+    self.save()
+    self.passed_out()
+    return True
+
+  # ---- copies of the list (parked only, called from report())
+  def read_file(self, name, limit=core.COPY_MAX_BYTES):
+    """A regular file of this user in the storage folder, at most `limit` bytes: (bytes, stamp) or (None, None)."""
+    try:
+      fd = os.open(os.path.join(self.shared, name), os.O_RDONLY | os.O_NOFOLLOW)
+      with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > limit:
+          return None, None
+        return f.read(limit + 1), (st.st_mtime_ns, st.st_size)
+    except OSError:
+      return None, None
+
+  @staticmethod
+  def parse_copy(raw):
+    try:
+      return core.read_copy(json.loads(raw)) if raw is not None and len(raw) <= core.COPY_MAX_BYTES else None
+    except (ValueError, RecursionError, MemoryError):
+      return None
+
+  def remove(self, name):
+    try:
+      os.unlink(os.path.join(self.shared, name))
+    except (OSError, TypeError):
+      pass
+
+  def drop_upload(self):
+    if self.upload is not None or (self.shared and os.path.lexists(os.path.join(self.shared, RESTORE_NAME))):
+      self.upload = None
+      self.remove(RESTORE_NAME)
+      self.export_due = True
+
+  def forget_before(self):
+    if self.before and os.path.lexists(self.before):
+      try:
+        os.unlink(self.before)
+      except OSError:
+        pass
+      self.export_due = True
+
+  def can_undo(self):
+    return bool(self.before) and os.path.isfile(self.before) and not os.path.islink(self.before)
+
+  def copies(self):
+    """Keeps this list's copy under the fixed name current, notices a copy from an earlier install and an
+    uploaded one. A copy that is not this list's is never overwritten: it is moved aside and offered."""
+    if not self.shared_ok():
+      return
+    name = self.store.name()
+    if self.backup_due or time.monotonic() - self.copy_checked > 20.0:
+      self.copy_checked = time.monotonic()
+      raw, _ = self.read_file(BACKUP_NAME)
+      theirs = self.parse_copy(raw)
+      path = os.path.join(self.shared, BACKUP_NAME)
+      if theirs is not None and theirs["install"] != name and theirs["spots"]:
+        try:
+          if not os.path.lexists(os.path.join(self.shared, EARLIER_NAME)):
+            os.replace(path, os.path.join(self.shared, EARLIER_NAME))
+        except OSError:
+          pass
+        self.backup_due = True
+      if self.backup_due:
+        if self.store.dirty:
+          self.save()                      # the name of the list is saved before a copy carries it
+        if core.write_json(path, self.store.copy(self.wall()), 0o600):
+          self.backup_due = False
+      raw, _ = self.read_file(EARLIER_NAME)
+      doc = self.parse_copy(raw)
+      if raw is not None and (doc is None or doc["install"] == name):
+        self.remove(EARLIER_NAME)          # not a copy, or this list's own: nothing to offer
+        doc = None
+      sums = self.store.take(doc, mine=True) if doc else None
+      earlier = sums if sums and sums["new"] + sums["filled"] else None
+      if earlier != self.earlier:
+        self.earlier, self.export_due = earlier, True
+    # an uploaded copy: read once per file, offered with its summary, dropped when it is too old
+    raw_stamp = None
+    try:
+      st = os.lstat(os.path.join(self.shared, RESTORE_NAME))
+      raw_stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+      pass
+    if raw_stamp is None:
+      if self.upload is not None:
+        self.upload, self.export_due = None, True
+    elif self.upload is None or self.upload["stamp"] != raw_stamp:
+      self.start(self.read_upload)
+    elif time.monotonic() - self.upload["seen"] > RESTORE_KEEP_S:
+      self.drop_upload()
+
+  def start(self, work, *args):
+    """Run `work` beside the calls ZeroG makes (it ends a worker whose call takes 2 s). One at a time; while it
+    runs, report() leaves the list and the shared files alone."""
+    if self.busy():
+      return False
+    def run():
+      try:
+        work(*args)
+      except Exception:
+        self.faults += 1
+        self.copy_note = "The copy could not be handled"
+      self.export_due = True
+    self.job = threading.Thread(target=run, daemon=True)
+    self.job.start()
+    return True
+
+  def busy(self):
+    return self.job is not None and self.job.is_alive()
+
+  def read_upload(self):
+    raw, stamp = self.read_file(RESTORE_NAME)
+    doc = self.parse_copy(raw)
+    if doc is None:
+      self.remove(RESTORE_NAME)
+      self.upload, self.copy_note = None, "The uploaded file is not a Road Spots copy"
+      return
+    same = doc["install"] == self.store.name()
+    self.upload = dict(stamp=stamp, seen=time.monotonic(), sha=hashlib.sha256(raw).hexdigest(), doc=doc, same=same,
+                       sums=self.store.take(doc, mine=True))
+
+  def job_done(self, seconds=30.0):
+    """Wait for a running job (used by tests and nowhere in the package's own calls)."""
+    if self.job is not None:
+      self.job.join(seconds)
+
+  def keep_before(self):
+    """The list as it is now, for "Undo". Without it nothing is merged."""
+    return bool(self.before) and core.write_json(self.before, self.store.document(self.store.spots), 0o600)
+
+  def merge(self, doc, mine):
+    if self.driving:
+      return None
+    if not self.keep_before():
+      self.copy_note = "Nothing restored: the list from before could not be kept"
+      return None
+    with self.lock:                        # the sensor thread learns under this lock once a drive starts
+      if self.driving:
+        return None
+      sums = self.store.take(doc, mine=mine, now=self.wall(), apply=True)
+      self.save()
+    self.copy_note = "Restored: %d new, %d completed, %d already known%s" % (
+      sums["new"], sums["filled"], sums["known"], ", %d left out" % (sums["full"] + sums["bad"]) if sums["full"] + sums["bad"] else "")
+    self.export_due = self.backup_due = True
+    return sums
+
+  def restore(self, sha, mine):
+    """Apply the uploaded copy, and only the one whose summary was shown (same content)."""
+    up = self.upload
+    raw, _ = self.read_file(RESTORE_NAME)
+    if up is None or raw is None or type(sha) is not str or hashlib.sha256(raw).hexdigest() != sha or up["sha"] != sha:
+      return False
+    def work():
+      if self.merge(up["doc"], bool(mine) or up["same"]) is not None:
+        self.drop_upload()
+    return self.start(work)
+
+  def take_over(self):
+    def work():
+      raw, _ = self.read_file(EARLIER_NAME)
+      doc = self.parse_copy(raw)
+      if doc is not None and self.merge(doc, True) is not None:
+        self.remove(EARLIER_NAME)
+        self.earlier = None
+    return self.start(work)
+
+  def undo(self):
+    """Back to the list from before the last restore. Offered only until the next drive starts."""
+    if not self.can_undo() or self.busy():
+      return False
+    old = core.SpotStore(self.before).load()
+    if not old.spots and os.path.getsize(self.before) > 200:
+      return False                         # the kept list cannot be read: leave everything as it is
+    self.store.spots, self.store.next_id = old.spots, max(old.next_id, self.store.next_id)
+    self.store._index()
+    self.store.dirty = True
+    if self.save():
+      self.forget_before()
+    self.review, self.copy_note = 0, "Restore undone"
+    self.export_due = self.backup_due = True
+    return True
+
   def listed(self):
     return sorted((s for s in self.store.spots if s["conf"] != -1 and (s["n"] >= 2 or s["conf"] == 1 or s["kind"] == core.BUMP)),
                   key=lambda s: s.get("t", 0), reverse=True)
 
   def action(self, name):
+    if self.idle:
+      return
+    name = {"take_over_or_undo": "copy", "previous": "prev", "change_kind": "other_kind", "back_to_learned": "learned_speed"}.get(name, name)
+    if name == "copy":                     # the "Known spots" card: take over an earlier install's spots, else undo
+      if not self.driving and self.shared and self.shared_ok() and not self.busy():
+        if self.earlier:
+          self.take_over()
+        elif self.can_undo():
+          with self.lock:
+            self.undo()
+      return
     if name == "test_voice":
-      if self.voice and not self.driving:
+      kind = (VOICE_POTHOLE if self.voice else VOICE_AHEAD if self.bump_voice or self.mapmode != "off" else VOICE_SAVED if self.saved_voice
+              else VOICE_HOLE_SAVED if self.hole_saved_voice else None)      # the first phrase that is switched on
+      if kind is not None and not self.driving:
         self.seq += 1
         self.voice_left = 4
-        self.voice_kind = VOICE_POTHOLE
+        self.voice_kind = kind
       return
     with self.lock:
       spots = self.listed()
@@ -1253,12 +1724,26 @@ class Runtime:
         self.export_due = True
 
   def report(self):
+    if self.idle:
+      return dict(status=IDLE_TEXT, counts="", last="", road="", review="No spots yet", detail="", clips="")
+    if self.mapmode != "off" and self.shared:
+      # Outside the lock: reading a tile from storage must not hold up the thread that watches the road. That
+      # thread only ever takes self.mapstore as a whole.
+      try:
+        self.map_open()
+        fix = self.fixes[-1] if self.driving and self.fixes else None
+        if fix is not None:
+          self.map_tiles(fix[1], fix[2])
+      except Exception:
+        self.faults += 1                   # the downloaded list must never disturb the rest
     with self.lock:
       if self.store.dirty and time.monotonic() - self.saved_at > (30 if not self.driving else 300):
         self.save()
-      if not self.driving and self.shared:
+      if not self.driving and self.shared and not self.busy():
         try:
           self.requests_in()
+          if not self.busy():
+            self.copies()
           if self.export_due:
             self.export()
           if self.clips:
@@ -1270,11 +1755,20 @@ class Runtime:
           self.export_due = False
       spots = self.listed()
       bumps = sum(s["kind"] == core.BUMP for s in spots)
+      more = ""
+      if not self.driving:
+        if self.busy():
+          more = ". Working on a copy"
+        elif self.earlier:
+          more = ". Press to take over %d from an earlier install" % (self.earlier["new"] + self.earlier["filled"])
+        elif self.can_undo():
+          more = ". Press to undo the last restore"
       out = dict(status=self.status if not self.error else "Stopped (%s)" % self.error,
-                 counts="%d speed bumps, %d potholes" % (bumps, len(spots) - bumps),
-                 last="%d bumps, %d potholes felt; %d warnings, %d slowed (%d asked), %d refused" % (
-                   self.stats["bumps"], self.stats["potholes"], self.stats["warned"], self.stats["slowed"], self.stats["asked"], self.stats["refused"]),
-                 road=self.road, review="No spots yet", detail="", clips=self.clip_text)
+                 counts="%d speed bumps, %d potholes%s" % (bumps, len(spots) - bumps, more),
+                 last="%d bumps, %d potholes felt; %d warnings, %d slowed (%d asked), %d refused%s" % (
+                   self.stats["bumps"], self.stats["potholes"], self.stats["warned"], self.stats["slowed"], self.stats["asked"], self.stats["refused"],
+                   "; %d from OpenStreetMap" % self.stats["mapped"] if self.stats.get("mapped") else ""),
+                 road=self.card, review="No spots yet", detail="", clips=self.clip_text)
       if self.layout_ok is False:
         out["status"] = "Sensor layout not supported: bumps are not detected"
       elif self.note and not self.error:
@@ -1287,6 +1781,8 @@ class Runtime:
         out["status"] = "Running; %d sensor errors (%s)" % (self.step_errors, self.step_error)
       elif self.faults and not self.error:
         out["status"] = "Running; %d internal errors" % self.faults
+      if self.earlier and not self.driving and not self.error and out["status"] in ("Running", "Starting"):
+        out["status"] = "Spots from an earlier install found: press 'Known spots' to take them over"
       if self.trouble and not self.error and self.layout_ok is not False:
         # what the hooks said about themselves comes first, and whatever else is wrong stays behind it
         rest = out["status"].replace("Running; ", "")

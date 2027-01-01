@@ -2,6 +2,19 @@
 
 The newest test version is on the `beta` branch. Nothing is released as finished yet.
 
+## 0.6.1 (1 January 2027)
+- New: download the speed bumps of a country from OpenStreetMap on the map page, for now Türkiye or the Netherlands. Choose off, voice only, or slow down after the car has felt the bump once.
+- New: save your list of spots as a file and restore it on the map page.
+- New option: "Pothole saved" voice, when a pothole starts to count.
+- After five slowdowns in a row without feeling a bump, the car stops slowing there until it feels it again.
+- Shorter settings: one menu for the speed limit, one for the voice warnings, one for the "saved" voices and one volume.
+- Shorter texts on the road card.
+- Fixed: two known bumps could hide a pothole behind them when only the pothole slowdown was on.
+- Fixed: the review buttons now appear in Galaxy.
+- Removed: one speed for every bump, and the rule against learning near the start and end of a drive.
+- After the update, check three settings, because they go back to their defaults: "Works below this speed", "Voice warnings" and "Voice when a new spot is saved". Your spots stay.
+- Road Spots Map is now 0.5.0 and needs Road Spots 0.6.1. Update both together.
+
 ## 0.5.0 (1 January 2027)
 - New limit: Road Spots slows and learns bumps only below a speed you choose, 70 km/h or 45 mph at first.
 - New option: voice warning before speed bumps, off by default. It speaks early when the car can't slow in time.

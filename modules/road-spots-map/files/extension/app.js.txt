@@ -53,6 +53,49 @@
       })
       .catch(function () { toast("The device did not answer. Is the car still parked and on Wi-Fi?"); });
   }
+  // ---- copies of the list (Road Spots 0.6.0 or newer)
+  function counts(s) {
+    var parts = [s["new"] + " new", s.filled + " completed (this device lacked an approach, a speed or a mark)", s.known + " already known"];
+    if (s.never) parts.push(s.never + " learned here will be marked as removed, because the copy says so");
+    if (s.full) parts.push(s.full + " left out: the list is full");
+    if (s.bad) parts.push(s.bad + " left out: damaged");
+    return parts.join(" · ");
+  }
+  function uploadText() {
+    var up = state.copy && state.copy.upload;
+    if (!up) return;
+    var mine = up.same || $("mine").checked, s = mine ? up.mine : up.other;
+    var text = "The file holds " + s.total + " spots: " + counts(s) + ".";
+    if (up.same) text += " It was made from this list.";
+    else if (!mine && s.held) text += " The car will not slow for the " + s.held + " new ones until you have felt each one yourself. Voice warnings are not held back.";
+    $("upload-text").textContent = text;
+    $("mine").parentNode.hidden = up.same;
+  }
+  function copies(c) {
+    state.copy = c;
+    $("copy").hidden = !c;
+    if (!c) return;
+    $("undo-copy").hidden = !c.undo;
+    $("copy-note").textContent = c.note; $("copy-note").hidden = !c.note;
+    $("earlier").hidden = !c.earlier;
+    if (c.earlier) $("earlier-text").textContent = "Road Spots was installed on this device before, from another source, and left its spots: " + counts(c.earlier) + ".";
+    if (!c.upload || c.upload.sha !== state.shown_sha) { $("mine").checked = false; state.shown_sha = c.upload ? c.upload.sha : ""; }
+    $("upload").hidden = !c.upload;
+    uploadText();
+  }
+  function upload(file) {
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) { toast("The file is too large for a Road Spots copy."); return; }
+    fetch("/restore", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: file })
+      .then(function (r) { return r.ok ? "" : r.text(); })
+      .then(function (problem) {
+        if (problem) { toast(problem.trim()); return; }
+        toast("Uploaded. Road Spots checks it now; the result appears here in a few seconds. Nothing is changed yet.");
+        setTimeout(load, 3000); setTimeout(load, 8000); setTimeout(load, 15000);
+      })
+      .catch(function () { toast("The device did not answer. Is the car still parked and on Wi-Fi?"); });
+  }
+
   function button(text, cls, onclick) {
     var b = el("button", cls, text);
     b.type = "button";
@@ -142,10 +185,6 @@
     });
     box.appendChild(show);
     if (clip[1] === 1) box.appendChild(el("p", "hint", "Approximate: found by clock time, so the spot may be a second or two off."));
-    if (!state.warned) {
-      state.warned = true;
-      box.appendChild(el("p", "hint", "Road clips can show other people's cars and number plates. Check a clip before you share it."));
-    }
     return box;
   }
 
@@ -172,6 +211,74 @@
     $("summary").textContent = bumps + " speed bumps, " + (state.spots.length - bumps) + " potholes";
   }
 
+  // ---- speed bump lists (Road Spots 0.6.1 or newer)
+  var listLayer = L.layerGroup().addTo(map), listTimer = null;
+  function size(bytes) { return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB"; }
+  function post(body, ok) {
+    fetch("/edit", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.ok ? "" : r.text(); })
+      .then(function (problem) { if (problem) toast(problem.trim()); else if (ok) toast(ok); lists(); })
+      .catch(function () { toast("The device did not answer. Is the car still parked and on Wi-Fi?"); });
+  }
+  function showLists(d) {
+    state.lists = d;
+    $("lists").hidden = false;
+    var have = d.have;
+    $("lists-have").textContent = have
+      ? "On this device: " + have.name + ", " + have.spots + " speed bumps (counted per direction), map data of " + have.date + ", from " + have.source + "."
+      : "No list on this device.";
+    $("lists-remove").hidden = !have;
+    $("lists-mode").textContent = !d.known ? "Road Spots 0.6.1 or newer is needed to use a list."
+      : !have ? "" : d.mode === "Off" ? "Road Spots is set to Off for this list: nothing happens at these bumps."
+      : "Road Spots is set to: " + d.mode + "." + (d.ok ? "" : " It has not read the list yet; it does so within a minute, or after a restart.");
+    var menu = $("country"), chosen = menu.value || (have ? have.code : "");
+    menu.textContent = "";
+    (d.index || []).forEach(function (r) {
+      var o = el("option", "", r.name + " (map data of " + r.date + ", " + size(r.bytes) + ")");
+      o.value = r.code; o.selected = r.code === chosen;
+      menu.appendChild(o);
+    });
+    if (!d.index) { var none = el("option", "", "Press 'Look for newer lists' first"); none.value = ""; menu.appendChild(none); }
+    var busy = !!d.job.what;
+    $("lists-get").disabled = busy || !d.index || d.metered;
+    $("lists-refresh").disabled = busy || d.metered;
+    var job = "";
+    if (d.job.what === "refresh") job = "Looking for lists…";
+    else if (d.job.what === "download") job = "Downloading: " + size(d.job.got) + (d.job.of ? " of " + size(d.job.of) : "") + ". The list on the device stays in use until the new one is complete.";
+    else if (d.job.problem) job = "Not done: " + d.job.problem + (have ? " The list on the device is unchanged." : "");
+    else if (d.metered) job = "The device is on a metered connection. Lists are only downloaded on home Wi-Fi.";
+    $("lists-job").textContent = job; $("lists-job").hidden = !job;
+    clearTimeout(listTimer);
+    if (busy) listTimer = setTimeout(lists, 1500);
+    else if (have && d.known && d.mode !== "Off" && !d.ok) listTimer = setTimeout(lists, 20000);   // until Road Spots has read it
+    // listed bumps passed lately: on the map and as a list, each with "ignore"
+    listLayer.clearLayers();
+    var ol = $("passed-list");
+    ol.textContent = "";
+    d.passed.slice().reverse().forEach(function (p) {
+      var here = [p[1], p[2]];
+      L.polyline([here, ahead(p[1], p[2], p[3], 16)], { color: "#555", weight: 3, opacity: 0.9, interactive: false }).addTo(listLayer);
+      L.circleMarker(here, { radius: 7, color: "#555", weight: 2, fillColor: "#fff", fillOpacity: 0.9 }).addTo(listLayer);
+      var li = el("li"), days = Math.max(0, Math.floor((d.now - p[4]) / 86400));
+      li.appendChild(el("p", "facts", "Heading " + NAMES[Math.round(p[3] / 45) % 8] + " · passed " + (days === 0 ? "today" : days + (days === 1 ? " day ago" : " days ago"))));
+      var row = el("div", "actions");
+      row.appendChild(button("Show on map", "", function () { map.setView(here, 18); $("map").scrollIntoView({ block: "center" }); }));
+      row.appendChild(button("No bump here: ignore it", "", function () {
+        post({ action: "ignore_mapped", id: p[0] }, "Saved. Road Spots applies it within a few seconds while the car is parked.");
+        setTimeout(lists, 4000); setTimeout(load, 4000);
+      }));
+      li.appendChild(row);
+      ol.appendChild(li);
+    });
+    $("passed").hidden = !d.passed.length;
+  }
+  function lists() {
+    fetch("/lists", { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d && d.version === 1) showLists(d); })
+      .catch(function () {});
+  }
+
   function load() {
     fetch("/spots", { credentials: "same-origin", cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : r.text().then(function (t) { throw new Error(t.trim() || "The device refused the request."); }); })
@@ -185,6 +292,7 @@
         if (data.metered) notes.push("The device is on a metered connection: packages get about 1 MB a day, so this page may stop loading.");
         $("notice").textContent = notes.join(" "); $("notice").hidden = !notes.length;
         render();
+        copies(data.copy);
       })
       .catch(function (e) {
         $("summary").textContent = "Not available";
@@ -203,6 +311,25 @@
     });
   });
   $("reload").addEventListener("click", load);
+  $("pick-copy").addEventListener("click", function () { $("copy-file").value = ""; $("copy-file").click(); });
+  $("copy-file").addEventListener("change", function () { upload(this.files && this.files[0]); });
+  $("mine").addEventListener("change", uploadText);
+  $("apply-copy").addEventListener("click", function () {
+    var up = state.copy && state.copy.upload;
+    if (up) send({ action: "restore", sha: up.sha, mine: up.same || $("mine").checked });
+  });
+  $("drop-copy").addEventListener("click", function () { send({ action: "drop_upload" }); });
+  $("undo-copy").addEventListener("click", function () { send({ action: "undo_restore" }); });
+  $("take-over").addEventListener("click", function () { send({ action: "take_over" }); });
   $("more").addEventListener("click", function () { state.shown += 100; render(); });
+  $("lists-refresh").addEventListener("click", function () { post({ action: "refresh" }); });
+  $("lists-get").addEventListener("click", function () {
+    var code = $("country").value;
+    if (code) post({ action: "download", code: code });
+  });
+  $("lists-remove").addEventListener("click", function () {
+    if (window.confirm("Remove the downloaded speed bumps from this device? Bumps your car learned itself stay.")) post({ action: "remove" }, "Removed.");
+  });
   load();
+  lists();
 })();

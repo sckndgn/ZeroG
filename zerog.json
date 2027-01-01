@@ -6,10 +6,10 @@
       "id": "road-spots",
       "name": "Road Spots",
       "author": "sckndgn",
-      "version": "0.5.0",
+      "version": "0.6.1",
       "experimental": true,
-      "description": "Learns potholes and speed bumps from the device's own motion sensors, per travel direction. Warns by voice and can slow the car before them. Stays on the device. May break with a StarPilot update.",
-      "notes": "Changes driving, so StarPilot only allows this version on Konik; the voice-only version works on comma connect. With 'Slow down for speed bumps' or 'Slow down for potholes' on, the planner's target speed is lowered before a known spot while StarPilot controls speed. It can only lower speed, either pedal ends it at once, and it does not slow above the speed set under 'Works below this speed'. Turn both switches off and restart to return to stock. The voice warning and the sensor reading use interfaces outside the documented ZeroG events and may break with a StarPilot update. Sensor layout is verified on the comma 4 only. Pothole detection is based on eyezenheim2's pothole project (github.com/eyezenheim2/openpilot, MIT). The voice is Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. Road clips need a StarPilot build from late December 2026 or newer. All settings apply after a restart.",
+      "description": "Learns potholes and speed bumps from the device's own motion sensors, per travel direction. Warns by voice and can slow the car before them. Can also announce speed bumps from OpenStreetMap. Stays on the device. May break with a StarPilot update.",
+      "notes": "Changes driving, so StarPilot only allows this version on Konik; the voice-only version works on comma connect. With 'Slow down for speed bumps' or 'Slow down for potholes' on, the planner's target speed is lowered before a known spot while StarPilot controls speed. It can only lower speed, either pedal ends it at once, and it does not slow above the speed set under 'Works below this speed'. Turn both switches off and restart to return to stock. The voice warning and the sensor reading use interfaces outside the documented ZeroG events. Sensor layout is verified on the comma 4 only. Pothole detection is based on eyezenheim2's pothole project (github.com/eyezenheim2/openpilot, MIT). The voice is Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. Your spots stay through updates. A full copy is kept as road-spots.backup.json in ZeroG's storage folder; Road Spots installed from another source offers to take it over on the 'Known spots' card. Speed bump lists come from OpenStreetMap (© OpenStreetMap contributors, ODbL). That map is incomplete and a listed bump may be gone, so it is only announced until your car feels it. All settings apply after a restart.",
       "settings": [
         {
           "id": "bumpSlowdown",
@@ -19,24 +19,24 @@
           "description": "Changes driving. Lowers the target speed before a known speed bump while StarPilot controls speed. Restart to apply."
         },
         {
-          "id": "bumpMaxKph",
-          "type": "slider",
-          "min": 30,
-          "max": 130,
-          "step": 5,
-          "default": 70,
-          "label": "Works below this speed (km/h)",
-          "description": "Used when StarPilot is set to metric units. Above this speed the car does NOT slow for speed bumps or potholes and no new bump is learned. Voice warnings for potholes are not affected. Restart to apply."
-        },
-        {
-          "id": "bumpMaxMph",
-          "type": "slider",
-          "min": 20,
-          "max": 80,
-          "step": 5,
-          "default": 45,
-          "label": "Works below this speed (mph, US units)",
-          "description": "Used when StarPilot is set to US (imperial) units. Above this speed the car does NOT slow for speed bumps or potholes and no new bump is learned. Voice warnings for potholes are not affected. Restart to apply."
+          "id": "bumpMax",
+          "type": "select",
+          "choices": [
+            "30 km/h (19 mph)",
+            "40 km/h (25 mph)",
+            "50 km/h (31 mph)",
+            "60 km/h (37 mph)",
+            "70 km/h (43 mph)",
+            "80 km/h (50 mph)",
+            "90 km/h (56 mph)",
+            "100 km/h (62 mph)",
+            "110 km/h (68 mph)",
+            "120 km/h (75 mph)",
+            "130 km/h (81 mph)"
+          ],
+          "default": "70 km/h (43 mph)",
+          "label": "Works below this speed",
+          "description": "Above this speed the car does NOT slow for speed bumps or potholes, no new bump is learned and no speed bump is announced. Voice warnings for potholes are not affected. Restart to apply."
         },
         {
           "id": "bumpMinPasses",
@@ -59,16 +59,6 @@
           "default": "normal",
           "label": "Speed bump detection sensitivity",
           "description": "High also marks gentle ramps. Restart to apply."
-        },
-        {
-          "id": "bumpSpeedOverrideKph",
-          "type": "slider",
-          "min": 0,
-          "max": 40,
-          "step": 1,
-          "default": 0,
-          "label": "Speed over every bump (km/h, 0 = learned)",
-          "description": "0 uses the speed of your last manual pass over each bump; one unusually slow or fast pass only counts when the next pass repeats it. A speed you set for one bump on the review page or the map still wins. Restart to apply."
         },
         {
           "id": "bumpFallbackKph",
@@ -104,6 +94,18 @@
           "default": "off",
           "label": "Lower a bump's speed after a harsh pass",
           "description": "After the car drove a bump and the shake was above 3, 4 or 5 m/s2, that bump is taken 10% slower, never below 70% of your own speed there or 10 km/h. Your next manual pass resets it. Restart to apply."
+        },
+        {
+          "id": "mappedBumps",
+          "type": "select",
+          "choices": [
+            "Off",
+            "Voice only",
+            "Slow down after I've felt it once"
+          ],
+          "default": "Voice only",
+          "label": "Speed bumps from OpenStreetMap",
+          "description": "For the list downloaded on the Road Spots Map page. Listed bumps are always announced, whatever 'Voice warnings' says. The car never slows for one it has not felt: the map is incomplete and a listed bump may be gone. Restart to apply."
         },
         {
           "id": "potholeSlowdown",
@@ -149,15 +151,34 @@
           "max": 8,
           "step": 1,
           "default": 4,
-          "label": "Pothole warning time (seconds ahead)",
+          "label": "Warning time (seconds before the spot)",
           "description": "Restart to apply."
         },
         {
-          "id": "potholeVoice",
-          "type": "toggle",
-          "default": true,
-          "label": "Voice warning before potholes",
-          "description": "Says 'Pothole ahead' at the prompt volume, never over an alert, at most once in 10 seconds. Restart to apply."
+          "id": "voiceWarnings",
+          "type": "select",
+          "choices": [
+            "Off",
+            "Potholes",
+            "Speed bumps",
+            "Potholes and speed bumps"
+          ],
+          "default": "Potholes",
+          "label": "Voice warnings",
+          "description": "Says 'Pothole ahead' or 'Speed bump ahead' before a known spot, whoever controls the speed. Speed bumps: only those the car would slow for, not above 'Works below this speed', and at once when it cannot slow in time. Restart to apply."
+        },
+        {
+          "id": "savedVoice",
+          "type": "select",
+          "choices": [
+            "Off",
+            "Speed bumps",
+            "Potholes",
+            "Speed bumps and potholes"
+          ],
+          "default": "Off",
+          "label": "Voice when a new spot is saved",
+          "description": "Says 'Speed bump saved' once when a bump is stored for the first time, and 'Pothole saved' once when a pothole has been felt often and hard enough to be warned of. Restart to apply."
         },
         {
           "id": "potholeVolume",
@@ -166,42 +187,8 @@
           "max": 100,
           "step": 10,
           "default": 100,
-          "label": "Pothole voice volume (%)",
-          "description": "100 is the loudest. StarPilot's own Prompt volume (General, Alert volumes), Auto and mute apply on top, so set that high too if the voice is hard to hear. Restart to apply."
-        },
-        {
-          "id": "bumpVoice",
-          "type": "toggle",
-          "default": false,
-          "label": "Voice warning before speed bumps",
-          "description": "Says 'Speed bump ahead' before a known speed bump, whoever controls the speed, and at once when the car cannot slow for it in time. Only for bumps the car would slow for, and not above 'Works below this speed'. Restart to apply."
-        },
-        {
-          "id": "bumpVoiceVolume",
-          "type": "slider",
-          "min": 10,
-          "max": 100,
-          "step": 10,
-          "default": 100,
-          "label": "Speed bump voice volume (%)",
-          "description": "100 is the loudest. StarPilot's own Prompt volume (General, Alert volumes), Auto and mute apply on top, so set that high too if the voice is hard to hear. Restart to apply."
-        },
-        {
-          "id": "savedVoice",
-          "type": "toggle",
-          "default": false,
-          "label": "Voice when a new speed bump is saved",
-          "description": "Says \"Speed bump saved\" once when a bump is stored for the first time. Not for bumps already known, not inside the private zone. Restart to apply."
-        },
-        {
-          "id": "savedVolume",
-          "type": "slider",
-          "min": 10,
-          "max": 100,
-          "step": 10,
-          "default": 100,
-          "label": "Bump saved voice volume (%)",
-          "description": "100 is the loudest. StarPilot's own Prompt volume (General, Alert volumes), Auto and mute apply on top, so set that high too if the voice is hard to hear. Restart to apply."
+          "label": "Warning volume (%)",
+          "description": "100 is the loudest. StarPilot's own Prompt volume (General, Alert volumes), Auto and mute apply on top. Restart to apply."
         },
         {
           "id": "learn",
@@ -211,25 +198,18 @@
           "description": "Detects potholes and speed bumps from the motion sensors. Restart to apply."
         },
         {
-          "id": "homeZone",
-          "type": "toggle",
-          "default": true,
-          "label": "Keep 100 m around trip start and end private",
-          "description": "No spots are learned within 100 m of where your last 12 drives started or ended. The device keeps those places in its own file to do this. Restart to apply."
-        },
-        {
           "id": "roadCard",
           "type": "toggle",
           "default": false,
           "label": "Show the next spot on the road screen",
-          "description": "A small card with the distance to the next known spot and, for a bump, whether the car is slowing or why not. Restart to apply."
+          "description": "A small card on the road screen: 'Slow 120 m' when the car slows for the next spot, otherwise 'Bump' or 'Hole' with the distance, and 'NOT slowing' on a fault. The text is small on a comma 4. Restart to apply."
         },
         {
           "id": "roadClips",
           "type": "toggle",
           "default": false,
           "label": "Keep a short road clip of each spot",
-          "description": "While parked, cuts about 5 s of the road recording per spot for the map page (road camera only, no sound, 50 MB in all). Clips show other cars and possibly number plates; anyone who can open the map can watch them. Restart to apply."
+          "description": "While parked, saves about 5 s of road video per spot for the map page (road camera only, no sound, 50 MB in all). Restart to apply."
         }
       ],
       "port": {
@@ -276,14 +256,14 @@
               "id": "status",
               "surface": "galaxy",
               "title": "Road Spots",
-              "key": "status",
-              "open": "review"
+              "key": "status"
             },
             {
               "id": "counts",
               "surface": "galaxy",
               "title": "Known spots",
-              "key": "counts"
+              "key": "counts",
+              "action": "take_over_or_undo"
             },
             {
               "id": "last_drive",
@@ -307,78 +287,67 @@
             {
               "id": "review",
               "surface": "galaxy",
-              "page": "review",
               "title": "Review spots",
-              "key": "review",
-              "style": "hero"
+              "key": "review"
             },
             {
               "id": "review_detail",
               "surface": "galaxy",
-              "page": "review",
               "title": "Details",
               "key": "detail"
             },
             {
               "id": "prev",
               "surface": "galaxy",
-              "page": "review",
               "title": "Previous",
-              "action": "prev"
+              "action": "previous"
             },
             {
               "id": "next",
               "surface": "galaxy",
-              "page": "review",
               "title": "Next",
               "action": "next"
             },
             {
               "id": "confirm",
               "surface": "galaxy",
-              "page": "review",
               "title": "Confirm this spot",
               "action": "confirm"
             },
             {
               "id": "other_kind",
               "surface": "galaxy",
-              "page": "review",
               "title": "Change kind: speed bump / pothole",
-              "action": "other_kind"
+              "action": "change_kind"
             },
             {
               "id": "slower",
               "surface": "galaxy",
-              "page": "review",
               "title": "Bump speed: 2 km/h slower",
               "action": "slower"
             },
             {
               "id": "faster",
               "surface": "galaxy",
-              "page": "review",
               "title": "Bump speed: 2 km/h faster",
               "action": "faster"
             },
             {
               "id": "learned_speed",
               "surface": "galaxy",
-              "page": "review",
               "title": "Bump speed: back to learned",
-              "action": "learned_speed"
+              "action": "back_to_learned"
             },
             {
               "id": "delete",
               "surface": "galaxy",
-              "page": "review",
               "title": "Delete this spot",
               "action": "delete"
             },
             {
               "id": "road",
               "surface": "road",
-              "title": "Road",
+              "title": "Road Spots",
               "key": "road",
               "when": "roadCard",
               "style": "compact"
@@ -406,13 +375,13 @@
         },
         {
           "path": "extension/core.py",
-          "size": 28261,
-          "sha256": "db1ccc54053672d5b075a71a765cfa1f5d331166efe4a75fb2b5b94a609e8f23"
+          "size": 37595,
+          "sha256": "5f3669abe05404a4c2ab989639f8e3648230e0fee6c2a8328fdb3fcdf7d3e285"
         },
         {
           "path": "extension/hooks.py",
-          "size": 11020,
-          "sha256": "f3760d7e787497b260536496af29b6ecfcb9ec6e27a97fdaef1f24b2033ca433"
+          "size": 12715,
+          "sha256": "3e70ad4ffac8dc66c7435f67136ac3470683275ec90b29eee545980f1ef31d5e"
         },
         {
           "path": "extension/jolts.license.txt",
@@ -420,14 +389,24 @@
           "sha256": "716ce815a0467219c59ec2433e6bce7f32efc45240725c6d3141a52b111d2558"
         },
         {
+          "path": "extension/mapped.py",
+          "size": 6483,
+          "sha256": "75243192ae4545e2ef54c838b4d6e00d0373fa3088293c0d654d83dfdfdc7ac5"
+        },
+        {
           "path": "extension/pothole.wav",
           "size": 80726,
           "sha256": "6b909b73b756ece1b60d8122a06bb859172f84c278fb55618569f1c51e6c1cd0"
         },
         {
+          "path": "extension/pothole_saved.wav",
+          "size": 113764,
+          "sha256": "84008034cc72a26cc8db85cb429c96bc442fc040ac313c1f044a18dbde0dc9e6"
+        },
+        {
           "path": "extension/service.py",
-          "size": 74250,
-          "sha256": "0a292759e0a9365703b75b2a0ab655c97a24fc729216da09738a39bf841a1337"
+          "size": 101298,
+          "sha256": "de1d31179fc35445bc4c15548c45c062d6703540ef8cced0adb10ddbd08c8bf7"
         },
         {
           "path": "extension/worker_clips.py",
@@ -440,12 +419,12 @@
       "id": "road-spots-map",
       "name": "Road Spots Map",
       "author": "sckndgn",
-      "version": "0.3.1",
+      "version": "0.5.0",
       "experimental": true,
-      "description": "Shows the speed bumps and potholes that Road Spots has learned on a map in your phone's browser, while the car is parked at home. You can confirm, correct or remove spots, set the speed for a bump and look at a short road clip of a spot. Does not change driving.",
-      "notes": "Needs Road Spots 0.5.0 or newer. Works only while parked and while the device is connected to Wi-Fi or Ethernet with internet; it does not run on the device's own hotspot alone, and on a metered connection StarPilot allows packages only about 1 MB a day. Anyone on the same network who can open Galaxy on this device can also open the map, which shows where you drive, and the road clips if Road Spots keeps them (its own switch, off by default). Map pictures are loaded by your phone from OpenStreetMap, which sees the area you look at. Leaflet 1.9.4 is included (BSD 2-Clause). All settings apply after a restart.",
+      "description": "Shows the speed bumps and potholes that Road Spots has learned on a map in your phone's browser, while the car is parked at home. You can confirm, correct or remove spots, set the speed for a bump, look at a short road clip, save or restore a copy of your list, and download the speed bumps of a country from OpenStreetMap. Does not change driving.",
+      "notes": "Needs Road Spots 0.6.1 or newer. Works only while parked and while the device is connected to Wi-Fi or Ethernet with internet; it does not run on the device's own hotspot alone, and on a metered connection StarPilot allows packages only about 1 MB a day. Anyone on the same network who can open Galaxy on this device can also open the map. Map pictures come from OpenStreetMap. 'Save a copy' downloads your full list; 'Restore from a copy' adds the spots of such a file to the list and never replaces it. 'Download speed bumps' fetches one country's list from GitHub (raw.githubusercontent.com), which sees the device's internet address and the country chosen; never on a metered connection. The lists are made from OpenStreetMap (© OpenStreetMap contributors, ODbL); that map is incomplete and a listed bump may be gone. Leaflet 1.9.4 is included (BSD 2-Clause). All settings apply after a restart.",
       "depends": {
-        "road-spots": "^0.5.0"
+        "road-spots": "^0.6.1"
       },
       "settings": [
         {
@@ -453,7 +432,7 @@
           "type": "toggle",
           "default": false,
           "label": "Map page on the home network (parked only)",
-          "description": "People on the same Wi-Fi who can open Galaxy can also open the map, see where you drive and watch the road clips if those are on. OpenStreetMap sees which area is viewed. Restart to apply."
+          "description": "Shows your spots on a map in your browser. Anyone on your Wi-Fi who can open Galaxy can open it too. Restart to apply."
         }
       ],
       "port": {
@@ -522,13 +501,13 @@
       "files": [
         {
           "path": "extension/app.js.txt",
-          "size": 10772,
-          "sha256": "c534d23cbebbca5b1e1e741055db2c10f06b8ae2502f90408d659551946b2331"
+          "size": 18643,
+          "sha256": "f3633f2fd6c7040805be6930e555ab9655797c7f0c0b006f926c9a9e718b39d3"
         },
         {
           "path": "extension/index.html.txt",
-          "size": 1187,
-          "sha256": "8133e87e63b900dc458aab6eb688e6d4c502a8daaf1adc54a2081d51df70a353"
+          "size": 3963,
+          "sha256": "4e5040c9e77b2381c98d19a6fd01dffecf8f59b6bddda187c68e4e824b336a2e"
         },
         {
           "path": "extension/leaflet.css.txt",
@@ -547,13 +526,13 @@
         },
         {
           "path": "extension/service.py",
-          "size": 20546,
-          "sha256": "52ff5d0f956329fad6eb5ef2082bc8c38d9fef810cf6143e432a861de458f9f7"
+          "size": 37196,
+          "sha256": "a73889fb5e3392a75e2ee3de70a0c9466c22e44cdb0f23a6daa507c057c111fb"
         },
         {
           "path": "extension/style.css.txt",
-          "size": 3402,
-          "sha256": "f66385fe1c4ab18804b8b1e56df4c2fcf0ca2607330812fb572176ff12d3c7ec"
+          "size": 4213,
+          "sha256": "51a8f7d1e6d47c365b696529091bb217d98f5f2c43ac85d8be95b58b1b9b6f6e"
         }
       ]
     }
