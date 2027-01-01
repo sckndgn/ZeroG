@@ -1,5 +1,3 @@
-
-
 # Road Spots
 
 A small hobby add-on that helps a comma with StarPilot remember speed bumps and potholes. After you drive over a speed bump once, it tries to slow the car down for it next time. After it feels the same pothole on two drives, a voice says "Pothole ahead" before the next one.
@@ -12,7 +10,7 @@ A small hobby add-on that helps a comma with StarPilot remember speed bumps and 
 
 https://github.com/user-attachments/assets/8e3beeeb-c394-4c6e-9b88-1b90dd2a758b
 
-*The film takes 3 and a half minutes. There is also a [full-quality version to download](https://github.com/sckndgn/ZeroG/raw/main/docs/videos/road-spots.mp4) (28 MB).*
+*The film takes 3 and a half minutes. There is also a [full-quality version to download](https://github.com/sckndgn/ZeroG/raw/main/docs/videos/road-spots.mp4) (28 MB). The film is older than this page, so use the install steps below.*
 
 ## Why
 
@@ -21,10 +19,11 @@ On a dark country road, you often see a speed bump too late to brake gently. The
 ## What it does
 
 - **Learns while you drive.** It saves the place, the direction and your speed.
-- **Slows down for known speed bumps** while StarPilot controls the speed. It uses the speed you set for that bump, or your own last speed there. It can only lower the speed.
-- **Warns about known potholes** by voice, about 4 seconds ahead. It doesn't brake for them.
-- **Tells you when it saves a new speed bump**, if you turn that voice on.
-- **Lets you correct it** in Galaxy while parked, or on an optional map on your home Wi-Fi.
+- **Slows down for known speed bumps** while StarPilot controls the speed. It uses the speed you set for that bump, or your own last speed there. It can only lower the speed, and it works only below a speed you choose (70 km/h or 45 mph at first).
+- **Warns about known potholes** by voice, about 4 seconds ahead. If you turn it on, the car also slows down for them.
+- **Can also speak before speed bumps** and when it saves a new one. Both voices are off at first.
+- **Forgets repaired spots** after several smooth passes.
+- **Lets you correct it** in Galaxy while parked, or on an optional [map](https://sckndgn.github.io/ZeroG/#map) on your home Wi-Fi. The map is a separate package, because it needs network access.
 - **Keeps your spots on the comma.** Road Spots has no network access.
 
 ## How much it has been tested
@@ -36,64 +35,23 @@ On a dark country road, you often see a speed bump too late to brake gently. The
 
 All of this is from one car, a Toyota Corolla Hybrid with a comma 4. Your results may be different.
 
-## Settings
+## Install the test version
 
-You find them in **Galaxy → ZeroG → Installed → Road Spots → Settings**. Restart the comma while parked to apply a change.
+**You need Konik instead of comma connect.** StarPilot allows add-ons that change driving only with Konik. Your comma becomes a new device there and has to be paired again. You also need a comma 4 and StarPilot with ZeroG, its add-on system; we use 7.1.5 (testing).
 
-| Setting | Default | What it does |
-| --- | --- | --- |
-| Learn new spots while driving | On | Turn it off to keep only the spots you already have. |
-| Keep 100 m around trip start and end private | On | Nothing is learned near the places where drives start or end. |
-| Voice warning before potholes | On | Turns the “Pothole ahead” voice on or off. |
-| Pothole voice volume | 100% | From 10 to 100%. |
-| Voice when a new speed bump is saved | Off | Says “Speed bump saved” once, when a bump is stored for the first time. |
-| Bump saved voice volume | 100% | From 10 to 100%. |
-| Pothole warning time | 4 s | From 2 to 8 seconds ahead. |
-| Pothole strength needed for a warning | 60 | From 30 to 80. Lower gives more warnings, including for small holes. |
-| Pothole: drives before it counts | 2 | Raise it if you get warnings for things that aren't potholes. |
-| Slow down for speed bumps (slowdown version) | On | The switch for everything that changes driving. |
-| Speed bump: drives before it counts (slowdown version) | 1 | Raise it to 2 or 3 for more certainty before the car slows. |
-| Speed bump detection sensitivity | Normal | High also finds gentle ramps. Low finds only clear bumps. |
-| Speed over every bump (slowdown version) | 0 (learned) | Sets one speed for all bumps, up to 40 km/h. A speed you set for a single bump still wins. |
-| Speed over a bump with no manual pass yet (slowdown version) | 20 km/h | Used until you've crossed the bump yourself. From 10 to 40 km/h. |
-| Braking strength before a bump (slowdown version) | Gentle | Gentle starts earliest. Normal and firm start later and can still handle bumps found late. They brake at 0.4, 0.6 and 0.8 m/s². |
-| Lower a bump's speed after a harsh pass (slowdown version) | Off | If the car shook too hard, it takes that bump 10% slower next time. Crossing it yourself resets this. |
-| Show the next spot on the road screen | Off | A small card with the distance to the next spot. |
-| Keep a short road clip of each spot | Off | While parked, saves a few seconds of road video per spot for the map page, 50 MB in all. Clips can show other cars and number plates. |
+1. While parked, open **Galaxy → ZeroG → Sources**.
+2. Choose **GitHub**, enter `sckndgn/ZeroG@beta` and tap **Find packages**.
+3. Install **Road Spots**, and **Road Spots Map** if you want the map. If the comma still uses comma connect, Galaxy asks you to choose Konik first.
+4. Restart the comma while parked. Road Spots should then say **Running**.
 
-StarPilot's own **General Prompt** volume in Galaxy also applies to both voices. Set it high too if they're hard to hear.
-
-With the optional **Road Spots Map** package, you can also see and correct your spots on a map on your home Wi-Fi, and set a speed for a single bump. It's a separate package because it needs network access, and StarPilot pauses such packages while the comma is offline. In one package, the slowdown would stop too.
-
-To open the map:
-
-1. In Galaxy, open **Road Spots Map**, turn on **Map page on the home network (parked only)** and restart the comma while parked. It's off by default.
-2. Open **Road Spots Map** in Galaxy again. The address is shown there under **Open in your browser**, for example `http://192.168.1.50:8098`. It's your own comma's address, so yours will be different.
-3. Open that address on the same Wi-Fi, in the same browser where Galaxy is open.
-
-The map only works while parked, with the comma on Wi-Fi (or Ethernet) with internet. If there's no address, look at **State** on the same page.
+The [manual](https://sckndgn.github.io/ZeroG/#install) has the details, [every setting](https://sckndgn.github.io/ZeroG/#options) and what to do [when something isn't right](https://sckndgn.github.io/ZeroG/#problems).
 
 ## Known limits
 
 - **Forks:** if a side road leaves at less than about 50° and the bump is close behind it, the car can slow down although you stay on the main road. Press the gas to keep your speed.
 - **Sharp corners:** it waits until you have taken the corner, so it starts slowing late for a bump right after it. Please brake for the corner yourself.
 - **Long bends:** it can start late for a bump right after a fast bend.
-
-## Two versions
-
-| | Slowdown | Voice only |
-| --- | --- | --- |
-| Learns speed bumps and potholes | Yes | Yes |
-| Voice warning before potholes | Yes | Yes |
-| Slows down for speed bumps | Yes | No |
-| Changes how the car drives | Yes | Never |
-| Works with comma connect | No, needs Konik | Yes |
-
-The voice-only version isn't published yet.
-
-## Install the test version
-
-ZeroG is the add-on system inside StarPilot. While parked, open **Galaxy → ZeroG → Sources → GitHub**, enter `sckndgn/ZeroG@beta`, turn on **Show betas** under **Browse**, install **Road Spots** (and **Road Spots Map** if you want the map), then restart. You need a comma 4 and StarPilot with ZeroG extensions; we use 7.1.5 (testing).
+- **StarPilot updates:** an update can break Road Spots. After every update, check in Galaxy that it still says **Running**.
 
 ## Thank you, eyezenheim2
 
@@ -103,7 +61,7 @@ Our pothole detection builds on that code. Road Spots adds its own way of recogn
 
 ## Problems and ideas
 
-Open an issue and tell us your car, StarPilot version, Road Spots version and what happened. **Don't post your spot file, drive logs or map screenshots**, because they show where you drive.
+[Open an issue](https://github.com/sckndgn/ZeroG/issues) and tell us your car, StarPilot version, Road Spots version and what happened. **Don't post your spot file, drive logs or map screenshots**, because they show where you drive.
 
 The code and this manual were written by Claude, Anthropic's AI, directed and tested by sckndgn.
 

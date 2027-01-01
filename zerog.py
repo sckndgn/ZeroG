@@ -87,7 +87,7 @@ def folder(key):
 EVENT_ACCESS = {
   "navigation": "navigation", "route": "navigation", "externalgps": "location", "location": "location", "model": "models",
   "sensors": "sensors", "rotation": "sensors", "vehicle": "vehicle", "controls": "vehicle", "engage": "vehicle",
-  "disengage": "vehicle", "radar": "vehicle", "action": "actions",
+  "disengage": "vehicle", "radar": "vehicle", "action": "actions", "shortcut": "actions",
 }
 
 
@@ -110,6 +110,7 @@ def signal_service(event, field):
 
 def scaffold(args):
   key, kind = args.id, args.kind
+  require(type(args.experimental) is bool, "Choose whether this module is experimental")
   require(kind == "radar" or args.radar_api is None, "Use --radar-api with --kind radar")
   signal = getattr(args, "signal", None)
   if signal:
@@ -129,14 +130,15 @@ def scaffold(args):
   if kind == "system":
     require(args.source, "Supply --from FEATURE_REF. Add --platform for vehicle changes.")
     flags = [flag for platform in args.platform for flag in ("--platform", platform)]
-    run_catalog(args.starpilot, "--draft", "--system", key, "--from", args.source, *flags, *(["--dashcam"] if args.dashcam else []))
+    run_catalog(args.starpilot, "--draft", "--system", key, "--from", args.source,
+                "--experimental", str(args.experimental).lower(), *flags, *(["--dashcam"] if args.dashcam else []))
     return {"created": str(dest), "next": "Review the imported files and module.json, then run test."}
   title = args.name or key.replace("-", " ").replace("_", " ").title()
-  item = {"id": key, "name": title, "version": "0.1.0", "author": args.author, "description": title, "experimental": True}
+  item = {"id": key, "name": title, "version": "0.1.0", "author": args.author, "description": title, "experimental": args.experimental}
   files = {}
   if kind == "theme":
     style = {"palette": {"text": "#FFFFFFFF", "cardFill": "#191631E6", "cardBorder": "#BB95FFFF"}}
-    item.update(starboard={"version": 1, "styles": [dict(style, name=title[:32])]}, experimental=False)
+    item["starboard"] = {"version": 1, "styles": [dict(style, name=title[:32])]}
     files["theme.json"] = dumps(style)
   elif kind == "models":
     require(args.repository, "Specify --repository with a model repository URL")
@@ -167,9 +169,14 @@ def scaffold(args):
       if "hook" in include:
         target = args.target or TARGETS.get(kind)
         require(target, "Choose --target using the api command")
-        display = target in ("audio.load", "road.render") or target.startswith((
+        checkout = Path(args.starpilot).resolve() if args.starpilot else None
+        check = None
+        if checkout and (checkout / "openpilot/starpilot/software/zerog_extensions.py").is_file():
+          check = getattr(release_module(checkout, "software.zerog_extensions"), "driving_binding", None)
+        # Older checkouts require the original disclosure for all non-display hooks.
+        driving = check(target) if check else target not in ("audio.load", "road.render") and not target.startswith((
           "starport.", "home.", "openpilot.starpilot.ui.", "openpilot.selfdrive.ui.", "openpilot.starpilot.system.starport."))
-        ext["access"] += ["python"] if display else ["python", "driving"]
+        ext["access"] += ["python", "driving"] if driving else ["python"]
         ext["bindings"] = {target: {"handler": "apply", "when": switch("hook", "Enable " + title[:32])}}
         files["extension/hooks.py"] = ("async " + HOOK.replace("return next_call", "return await next_call")
                                        if target.endswith("@async") else HOOK)
@@ -328,7 +335,11 @@ def api(checkout, query=""):
     needs = {"workers": "Workers", "theme": "StarBoard", "models": "Models", "radar": "Radar", "system": "System"}
     available = [kind for kind in KINDS if contract.get(needs.get(kind, "Extensions")) == 1]
     result = {"versions": contract, "templates": available, "bindings": bindings}
+    if (path.parent / "software/zerog_plan.py").is_file():
+      result["categories"] = getattr(release_module(checkout, "software.zerog_plan"), "CATEGORIES", ())
     if ext:
+      if contract.get("DriveEvents") == 1:
+        result.update(driveEvents=ext.DRIVE_EVENTS, audioEvents=ext.AUDIO_EVENTS)
       result.update(fields=sorted(ext.ROOT_KEYS), access=ext.ACCESS, events=ext.EVENTS, streams=ext.STREAMS, surfaces=ext.SURFACES)
     return result
   require(contract.get("Hooks") == 1, "This release doesn't support runtime hooks")
@@ -397,7 +408,8 @@ def settings_for(item, path):
 def samples(path, binding, service):
   if not path:
     require(not binding, "Pass --events with args, kwargs and stock for each sample")
-    return [{"event": name, "data": {"time": 1.0} if name == "tick" else {}} for name in ("startup", "tick") if name in service["events"]]
+    rows = [{"event": name, "data": {"time": 1.0} if name == "tick" else {}} for name in ("startup", "tick") if name in service["events"]]
+    return rows or [{"event": "shortcut", "data": {"id": key}} for key in service.get("shortcuts", {})]
 
   require(path.stat().st_size <= 4 * 1024**2, "Use up to 4 MiB of JSON lines")
   rows = []
@@ -415,6 +427,8 @@ def samples(path, binding, service):
               f"{where}: provide stock, an optional args list and an optional kwargs object")
     else:
       require(row.get("event") in service["events"], f"{where}: expected one of {', '.join(service['events'])}")
+      if row["event"] == "shortcut":
+        require(isinstance(row.get("data"), dict) and row["data"].get("id") in service.get("shortcuts", {}), f"{where}: unknown shortcut ID")
     rows.append(row)
     require(len(rows) <= 10000, "Supply at most 10000 events")
   return rows
@@ -730,6 +744,7 @@ def main():
       p.add_argument("id")
     if cmd == "create":
       p.add_argument("--kind", choices=KINDS, default="widget")
+      p.add_argument("--experimental", choices=("true", "false"), required=True)
       p.add_argument("--radar-api", type=int, choices=(1, 2), help="Use 2 for startup CAN IDs and sensor status")
       p.add_argument("--signal", help="Subscribe a dashboard to a field from api, using event.field")
       p.add_argument("--name")
@@ -771,6 +786,7 @@ def main():
     require(args.starpilot, "Set STARPILOT or pass --starpilot PATH to a trusted StarPilot checkout")
     args.starpilot = args.starpilot.resolve(strict=args.command != "test")
   if args.command == "create":
+    args.experimental = args.experimental == "true"
     return scaffold(args)
   if args.command == "test":
     return diagnose([args.starpilot, *(p.resolve() for p in args.against)], args.ids)

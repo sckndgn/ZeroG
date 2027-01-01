@@ -21,8 +21,23 @@ except ImportError:                       # local simulation loads this file wit
   _spec.loader.exec_module(core)
 
 VOICE_CHANNEL, SLOW_CHANNEL = "roadSpotsVoice", "roadSpotsSlow"
+# The hooks report back, each on a channel of its own (one sender per channel): monotonic ns, state bits.
+PLAN_CHANNEL, SOUND_CHANNEL = "roadSpotsPlan", "roadSpotsSound"
+STATE = struct.Struct("<QB")
+PLAN_DEAD, PLAN_LIMITING = 2, 4         # bit 1 is always set; the planner hook failed / is lowering the speed right now
+SOUND_OK, SOUND_POTHOLE, SOUND_SAVED, SOUND_AHEAD = 2, 4, 8, 16
+# "Slow down for potholes" (0.5.0, off unless switched on)
+HOLE_PAST_M = 8.0                       # a pothole is behind the car this far past its place (it is often not felt)
+HOLE_HOLD_M = 60.0                      # the next pothole this close: the speed is held, not released in between
+ROUGH_MAX_M = 300.0                     # a road with hole after hole: after this distance held, the package gives up
+ROUGH_FREE_M = 150.0                    # ... until this much road without a known pothole has been driven
+HOOK_WAIT_S = 20.0                      # a hook that said nothing this long into a drive is reported as not running
+POTHOLE_GAP_S = 10.0                    # the least time between two pothole warnings
+MPH = 0.44704
+STALE_S = 0.5                           # car or control messages older than this: nothing is asked of the planner
+MAX_BACK = 5 / 3.6                      # once above the speed limit of the package, slowing is possible again this far below it
 VOICE = struct.Struct("<QIB")            # monotonic ns, sequence number, kind
-VOICE_POTHOLE, VOICE_SAVED = 1, 2
+VOICE_POTHOLE, VOICE_SAVED, VOICE_AHEAD = 1, 2, 3
 SAVED_MAX_S = 6.0                       # "Speed bump saved" is spoken at most this long after the bump was felt
 SAVED_QUIET_S = 2.0                     # ... and not this soon after a pothole warning was sent
 SLOW = struct.Struct("<QIfff")
@@ -66,6 +81,16 @@ class Runtime:
     self.min_peak = s.get("potholeMinPeak", 60) / 10.0
     self.pothole_passes = int(s.get("potholeMinPasses", 2))
     self.slow = s.get("bumpSlowdown", True)
+    # "Works below this speed": one slider per unit, and StarPilot's own unit choice says which one is read (run()
+    # asks; until then, and if that fails, the lower of the two). A number is never read in the other unit.
+    self.max_kph, self.max_mph = self.number(s, "bumpMaxKph", 70, 30, 130), self.number(s, "bumpMaxMph", 45, 20, 80)
+    self.metric, self.vmax, self.fast = True, min(self.max_kph * KPH, self.max_mph * MPH), False
+    self.bump_voice = s.get("bumpVoice", False) is True
+    self.hole_slow = s.get("potholeSlowdown", False) is True
+    self.hole_speed = self.number(s, "potholeSpeedKph", 30, 20, 50) * KPH
+    # the present stretch of slowing for potholes: its first pothole, where it last slowed the car, where and how
+    # fast the last slowed pothole was passed, where the last known pothole was passed, and "given up"
+    self.hole = dict(run=None, active=-1e9, last=None, last_v=0.0, seen=-1e9, quit=False)
     self.bump_passes = int(s.get("bumpMinPasses", 1))
     self.override = s.get("bumpSpeedOverrideKph", 0) * KPH
     self.fallback = s.get("bumpFallbackKph", 20) * KPH
@@ -90,6 +115,9 @@ class Runtime:
     self.requests = deque()              # drive start/end asked for by handle(); applied by the sensor thread
     self.gps_clock = None                # GPS time minus this process's monotonic clock, once there was a fix
     self.trip_odo, self.step_errors, self.step_error = 0.0, 0, ""
+    self.hook = {}                       # "plan" / "sound" -> (time received, state bits) from the hooks
+    self.trouble, self.trip_at = {}, time.monotonic()   # what is wrong with a hook on this drive; kept for the card after it
+    self.watch, self.judged, self.felt = {}, set(), {}   # spots being driven over; judged this drive; id -> time felt
     self.bad_fix = -1e9                  # sensor time of the last GPS dropout (no fix, accuracy over 5 m, or a gap)
     # Turning rate from the gyro's vertical axis. It has a steady offset of about 1 deg/s, learned at standstill and
     # from the GPS heading: raw = integral of the axis, num/den = offset, heading = integral with the offset removed.
@@ -100,9 +128,11 @@ class Runtime:
     self.voice_kind, self.spoke, self.new_bump = VOICE_POTHOLE, -1e9, None
     self.announced = {}
     self.target = None                   # bump being approached: dict(spot, armed, refused, vmin, system, lead)
-    self.stats = dict(bumps=0, potholes=0, warned=0, slowed=0, refused=0)
+    self.stats = dict(bumps=0, potholes=0, warned=0, asked=0, slowed=0, refused=0)
     self.road, self.status, self.error = "", "Starting", ""
+    self.seen, self.inputs_ok = {}, True  # topic -> (its last stamp, when that stamp was first seen); all of them fresh
     self.review, self.saved_at, self.save_errors, self.faults = 0, time.monotonic(), 0, 0
+    self.acting_since = time.monotonic()
     self.shared = os.path.dirname(self.store.path) if self.store.path else None   # ZeroG's storage folder
     self.export_due, self.requests_done, self.requests_bad = True, 0, 0
     self.clips = bool(s.get("roadClips", False))
@@ -117,12 +147,51 @@ class Runtime:
   def pothole_ok(self, s):
     return s["kind"] == core.POTHOLE and (s["conf"] == 1 or (s["n"] >= self.pothole_passes and s["peak"] >= self.min_peak))
 
+  @staticmethod
+  def number(settings, name, default, low, high):
+    value = settings.get(name, default)
+    return float(value) if type(value) in (int, float) and low <= value <= high else float(default)
+
   def bump_ok(self, s):
-    return s["kind"] == core.BUMP and (s["conf"] == 1 or s["n"] >= self.bump_passes)
+    return s["kind"] == core.BUMP and not self.bump_wait(s)
+
+  def bump_wait(self, s):
+    """Why the car does not slow for bump s yet, in the words the review page shows; "" when it does.
+    A bump without a stored approach would also match a road beside its own. Only a speed set for this one bump
+    overrules the driver's own fast pass; the setting for every bump does not."""
+    if not s.get("paths"):
+      return "not slowed for: no approach stored yet"
+    if s["conf"] != 1:
+      more = max(self.bump_passes - self.store.bump_drives(s), self.store.waits(s))
+      if more > 0:
+        return "not slowed for: needs %d more drive%s" % (more, "" if more == 1 else "s")
+    if self.store.driver_fast(s) and not self.store.own_speed(s):
+      return "not slowed for: you pass at " + self.speed_text(s["v"])
+    return ""
+
+  def hole_ok(self, s):
+    """A pothole the car may slow for: one that would be announced, with a stored approach."""
+    return self.hole_slow and bool(s.get("paths")) and self.pothole_ok(s)
+
+  def pass_speed(self, s):
+    """The speed to cross spot s at. A pothole: the speed set for it, else the setting; never the driver's
+    last speed there, since drivers steer around holes."""
+    if s["kind"] == core.BUMP:
+      return self.bump_speed(s)
+    return min(max(self.store.own_speed(s) or self.hole_speed, 8 * KPH), 50 * KPH)
+
+  def slows(self, s):
+    return self.slow if s["kind"] == core.BUMP else self.hole_slow
+
+  def speed_text(self, v):
+    return "%d km/h" % round(v / KPH) if self.metric else "%d mph" % round(v / MPH)
+
+  def dist_text(self, d):
+    return "%d m" % (round(d / 10) * 10) if self.metric else "%d ft" % (round(d / 0.3048 / 50) * 50)
 
   def bump_speed(self, s):
     own = self.store.own_speed(s)          # set by the user for this bump: before everything else, never changed here
-    v = own or self.override or s.get("v") or self.fallback
+    v = own or self.override or s.get("v") or self.fallback   # a learned speed above 40 km/h is cut to 40 below
     if not own and not self.override and self.comfort and s.get("vc"):
       v = min(v, s["vc"])
     return min(max(v, 8 * KPH), 40 * KPH)
@@ -158,6 +227,11 @@ class Runtime:
       topics = ["gpsLocationExternal", "carState", "carControl", "selfdriveState", "radarState", "deviceState"]
       sm = messaging.SubMaster(topics, ignore_avg_freq=topics)
       pubs = (messaging.pub_sock(VOICE_CHANNEL), messaging.pub_sock(SLOW_CHANNEL))
+      back = {}
+      try:
+        back = {"plan": messaging.sub_sock(PLAN_CHANNEL, conflate=True), "sound": messaging.sub_sock(SOUND_CHANNEL, conflate=True)}
+      except Exception:
+        self.hook = None                   # no way back from the hooks on this build: nothing is said about them
       video = None
       if self.clips:
         try:
@@ -167,10 +241,17 @@ class Runtime:
       self.status = "Running"
       try:
         from openpilot.common.params import Params
-        if self.slow and not Params().get_bool("UseStarPilotLongitudinalPlanner"):
+        if (self.slow or self.hole_slow) and not Params().get_bool("UseStarPilotLongitudinalPlanner"):
           self.note = "Slowdown needs StarPilot's longitudinal planner, which is off"
       except Exception:
         pass
+      try:
+        from openpilot.common.params import Params
+        metric = Params().get_bool("IsMetric")
+        if type(metric) is bool:
+          self.metric, self.vmax = metric, (self.max_kph * KPH if metric else self.max_mph * MPH)
+      except Exception:
+        pass                               # unit unknown: the lower of the two limits stays, texts in km/h
       failures = 0
       while True:
         start = time.monotonic()
@@ -180,6 +261,9 @@ class Runtime:
           if sm.updated["deviceState"]:
             self.trip(bool(sm["deviceState"].started))   # also right after a worker restart mid-drive
           gyro, accel = messaging.drain_sock(gyr), messaging.drain_sock(acc)
+          self.hear(back)
+          if self.driving:
+            self.hooks_check()
           if self.driving:
             if video is not None and not self.picture(video, messaging):
               video = None
@@ -194,7 +278,7 @@ class Runtime:
           failures += 1
           self.step_errors, self.step_error = self.step_errors + 1, type(error).__name__
           tg, self.target, self.found = self.target, None, (None, None)
-          if self.slow:
+          if self.slow or self.hole_slow:
             try:
               pubs[1].send(SLOW.pack(time.monotonic_ns(), tg["spot"]["id"] if tg else 0, 0.0, 0.0, 0.0))
             except Exception:
@@ -204,6 +288,58 @@ class Runtime:
         time.sleep(max(0.0, (0.05 if self.driving else 0.1 if self.voice_left else 1.0) - (time.monotonic() - start)))
     except Exception as error:           # the worker stays alive for Galaxy; driving falls back to stock
       self.status, self.error = "Stopped", type(error).__name__
+
+  def hear(self, back):
+    """Reads what the hooks sent. Any fault here ends the listening for this boot and nothing else: the cards
+    then say nothing about the hooks, as before 0.5.0."""
+    try:
+      for name, sock in back.items():
+        packet = sock.receive(non_blocking=True)
+        if packet is not None and len(packet) == STATE.size and self.hook is not None:
+          self.hook[name] = (time.monotonic(), STATE.unpack(packet)[1])
+    except Exception:
+      back.clear()
+      self.hook, self.trouble = None, {}
+
+  def hooks_check(self):
+    """What the hooks said about themselves, as a line for the cards. Silence counts only HOOK_WAIT_S into a
+    drive; the planner hook is only expected while the system controls speed (it is not asked otherwise on some
+    builds). A line stays until the next drive starts, so Galaxy still shows it after parking."""
+    if self.hook is None:
+      return
+    now = time.monotonic()
+    late = now - self.trip_at > HOOK_WAIT_S
+    for name, wanted in (("sound", self.voice or self.saved_voice or self.bump_voice),
+                         ("plan", (self.slow or self.hole_slow) and not self.note)):
+      if not wanted:
+        continue
+      got = self.hook.get(name)
+      live = got is not None and now - got[0] <= 5.0
+      if name == "sound":
+        if live and not got[1] & SOUND_OK:
+          self.trouble[name] = "Voice is off: the sound part failed"
+        elif live and ((self.voice and not got[1] & SOUND_POTHOLE) or (self.saved_voice and not got[1] & SOUND_SAVED)
+                       or (self.bump_voice and not got[1] & SOUND_AHEAD)):
+          self.trouble[name] = "A voice phrase could not be loaded"
+        elif live:
+          self.trouble.pop(name, None)
+        elif late and got is None:
+          self.trouble[name] = "No word from the sound part: voice may be off"
+      else:
+        acting = bool(self.recent) and self.recent[-1][3] and now - self.acting_since > 5.0
+        if live and got[1] & PLAN_DEAD:
+          self.trouble[name] = "NOT slowing: the planner part failed. Restart the device"
+        elif live:
+          self.trouble.pop(name, None)
+        elif late and acting:
+          self.trouble[name] = "No word from the planner part: may NOT be slowing"
+
+  def limiting(self):
+    """Did the planner hook say within the last 1.5 s that it is lowering the speed? None = it says nothing."""
+    got = self.hook.get("plan") if self.hook else None
+    if got is None or time.monotonic() - got[0] > 1.5:
+      return None
+    return bool(got[1] & PLAN_LIMITING) and not got[1] & PLAN_DEAD
 
   def picture(self, video, messaging):
     """Remembers which picture the road recording is at. False ends it for this boot; nothing else is touched."""
@@ -354,6 +490,9 @@ class Runtime:
     if not self.learn:
       return
     p = self.position(t)
+    speed = min(self.recent, key=lambda r: abs(r[0] - t))[2] if self.recent else None   # the car's own speed then
+    if kind == core.BUMP and (p[3] if speed is None and p else speed or 0.0) > self.vmax:
+      return                               # above "works below this speed" no bump is learned or refreshed
     event = dict(t=t, strength=strength, spot=None, speed=None, timed=False, held=None) if kind == core.BUMP else None
     if p is None:
       # A bump crossed at walking pace has no trustworthy GPS heading. Keep it until the car is back at speed:
@@ -364,14 +503,14 @@ class Runtime:
       odo = self.odo_at(t)
       if not (0.0 <= odo - before[1] <= SLOW_REACH_M and t - before[0] <= SLOW_WAIT_S):
         return
-      event["held"] = dict(before=before, odo=odo, path=self.approach_path(t, odo), where=self.pointer(t))
+      event["held"] = dict(before=before, odo=odo, path=self.approach_path(t, odo), where=self.pointer(t), v=speed)
       self.events.append(event)
       del self.events[:-4]
       after = next((c for c in self.trail if c[0] > t), None)
       if after is not None:
         self.settle(event, after)
       return
-    spot = self.learned(kind, p[0], p[1], p[2], strength, self.approach_path(t), t)
+    spot = self.learned(kind, p[0], p[1], p[2], strength, self.approach_path(t), t, speed if speed is not None else p[3])
     if self.clips:
       self.note_pass(spot, self.pointer(t))
     if event is not None and spot is not None:
@@ -379,14 +518,15 @@ class Runtime:
       self.events.append(event)
       del self.events[:-4]
 
-  def learned(self, kind, lat, lon, hdg, strength, path, t=None):
+  def learned(self, kind, lat, lon, hdg, strength, path, t=None, v=None):
     try:
       with self.lock:
         if self.home_zone and self.store.in_zone(lat, lon, ZONE_M):
           return None
         first = self.store.next_id
         holes = {s["id"] for s in self.store.near(lat, lon) if s["kind"] == core.POTHOLE} if kind == core.BUMP else ()
-        spot = self.store.observe(kind, lat, lon, hdg, strength, self.drive, now=self.wall(), path=path)
+        spot = self.store.observe(kind, lat, lon, hdg, strength, self.drive, now=self.wall(), path=path, v=v)
+        self.felt[spot["id"]] = self.last_now
         if t is not None and kind == core.BUMP and spot["kind"] == core.BUMP and (spot["id"] >= first or spot["id"] in holes):
           self.new_bump = t                # a bump that was not known before, or was known as a pothole until now:
                                            # lookahead() may say so
@@ -409,7 +549,7 @@ class Runtime:
       return
     part = min(1.0, max(0.0, (held["odo"] - before[1]) / total))
     event["spot"] = self.learned(core.BUMP, before[2] + part * (after[2] - before[2]), before[3] + part * (after[3] - before[3]),
-                                 before[4], event["strength"], held["path"], event["t"])
+                                 before[4], event["strength"], held["path"], event["t"], held.get("v"))
     self.note_pass(event["spot"], held.get("where"))
 
   def follow_up(self, now):
@@ -428,7 +568,7 @@ class Runtime:
         spot = e["spot"]
         if e["speed"] is not None and spot is not None and spot["kind"] == core.BUMP and spot["conf"] != -1:
           with self.lock:
-            self.store.manual_speed(spot, e["speed"])
+            self.store.manual_speed(spot, e["speed"], self.drive)
         continue
       keep.append(e)
     self.events = keep
@@ -440,9 +580,32 @@ class Runtime:
     self.last_now = now
     self.odo += v * dt
     cs, lead = sm["carState"], sm["radarState"].leadOne
-    self.recent.append((now, self.odo, v, bool(sm["selfdriveState"].enabled and sm["carControl"].longActive
-                                              and not cs.gasPressed and not cs.brakePressed),
-                        bool(lead.present and lead.dRel < 25.0)))
+    # Frozen inputs (0.5.0): the car's and the control state are only believed while their messages keep coming.
+    # A stamp that has not changed for STALE_S, or a feed the bus calls dead, means the values here are old; then
+    # nothing is asked of the planner and a running slowdown is cancelled, as if the driver had taken over. (A
+    # missing GPS position alone is handled further down, as before: the car's own speed carries on for a while.)
+    real = time.monotonic()
+    ok = True
+    for topic in ("carState", "carControl", "selfdriveState"):
+      stamp = sm.logMonoTime.get(topic)
+      if stamp is None:
+        continue                           # a bus that does not say: nothing to judge by
+      last = self.seen.get(topic)
+      if last is None or last[0] != stamp:
+        self.seen[topic] = last = (stamp, real)
+      if real - last[1] > STALE_S or sm.alive.get(topic, True) is False:
+        ok = False
+    self.inputs_ok = ok
+    acting = bool(ok and sm["selfdriveState"].enabled and sm["carControl"].longActive and not cs.gasPressed and not cs.brakePressed)
+    if acting and not (self.recent and self.recent[-1][3]):
+      self.acting_since = time.monotonic()
+    self.recent.append((now, self.odo, v, acting, bool(lead.present and lead.dRel < 25.0)))
+    # "Works below this speed", on the car's real speed, with a latch: above the limit is "fast", and it stays
+    # fast until the car is clearly below it, so cruising at the limit does not switch back and forth.
+    if v > self.vmax:
+      self.fast = True
+    elif v < self.vmax - MAX_BACK:
+      self.fast = False
     if self.events:
       self.follow_up(now)
     pothole = bump = None
@@ -475,10 +638,18 @@ class Runtime:
           skip.add(self.target["spot"]["id"])
         with self.lock:
           pothole, bump = core.ahead_both(self.store, p[0], p[1], p[2], v, self.pothole_ok, self.bump_ok,
-                                          bump_horizon=min(250.0, max(150.0, reach)), skip=skip)
+                                          bump_horizon=min(250.0, max(150.0, reach)), skip=skip,
+                                          hole_ok=self.hole_ok if self.hole_slow else None)
         self.found = (pothole, bump)
+        if self.learn and p[4]:
+          with self.lock:
+            for d, s in core.passing(self.store, p[0], p[1], p[2]):
+              if s["id"] not in self.watch and s["id"] not in self.judged:
+                self.watch[s["id"]] = dict(spot=s, at=self.odo + d, set=now, lo=v, hi=v, cross=None, v=v)
     else:
       self.found = (None, None)
+    if self.watch:
+      self.clean_passes(now, v)
     # "Speed bump saved": once, for a bump stored just now that was not known before. Only information, so it gives
     # way: not while another voice packet is going out, not right after a pothole warning, not late. A pothole
     # warning that falls due in this same step (below) replaces it.
@@ -488,8 +659,36 @@ class Runtime:
         self.seq += 1
         self.voice_left = 4
         self.voice_kind = VOICE_SAVED
+    if self.hole_slow:
+      # A stretch of slowing for potholes ends when the car has not been slowed for one for HOLE_HOLD_M. One that
+      # goes on for ROUGH_MAX_M is given up: no slowing for potholes until ROUGH_FREE_M without a known one.
+      h = self.hole
+      if h["run"] is not None:
+        if self.odo - h["active"] > HOLE_HOLD_M:
+          h["run"] = None
+        elif self.odo - h["run"] > ROUGH_MAX_M:
+          h.update(run=None, quit=True)
+      if h["quit"] and self.odo - h["seen"] > ROUGH_FREE_M:
+        h["quit"] = False
+      if h["last"] is not None and self.odo - h["last"] > HOLE_HOLD_M:
+        h["last"] = None
+    # "Speed bump ahead" (0.5.0, optional): for the bump being approached, whoever controls the speed, at the
+    # pothole warning time or when the slowdown for it begins to act, whichever is earlier. Only bumps the car
+    # would slow for (enough drives, stored approach, not one the driver passes fast), not above the package's
+    # speed limit. It shares the 10 s gap with the pothole warning and comes first when both are due.
+    tg = self.target
+    # A bump that is refused as too close to slow for is said at once: the driver has to do it.
+    if (self.bump_voice and tg is not None and tg["spot"]["kind"] == core.BUMP and not self.fast and tg["d"] > 5.0
+        and (tg["d"] <= self.warn_s * v or tg.get("bit") or (tg["refused"] and tg["acting"])) and now - self.announced.get(("b", tg["spot"]["id"]), -1e9) > 60.0
+        and not 0.0 <= now - self.spoke < POTHOLE_GAP_S and v >= 3.0):
+      self.announced[("b", tg["spot"]["id"])] = now
+      self.seq += 1
+      self.voice_left = 4
+      self.voice_kind, self.spoke = VOICE_AHEAD, now
+      self.stats["warned"] += 1
     # voice: once per spot per pass
-    if self.voice and pothole and 5.0 < pothole[0] <= self.warn_s * v and now - self.announced.get(pothole[1]["id"], -1e9) > 60.0:
+    if (self.voice and pothole and 5.0 < pothole[0] <= self.warn_s * v and now - self.announced.get(pothole[1]["id"], -1e9) > 60.0
+        and not 0.0 <= now - self.spoke < POTHOLE_GAP_S):   # two holes close together: one warning covers both
       self.announced[pothole[1]["id"]] = now
       self.seq += 1
       self.voice_left = 4
@@ -548,21 +747,46 @@ class Runtime:
       # The pitch sensor felt the car go up and come down again near the expected place: the bump is behind
       # us, so let go now instead of waiting for GPS to say so.
       felt = [b for b in self.bump_times if b > tg["start"] and 0.0 <= now - b < 3.0]
-      cleared = tg["d"] < 12.0 and bool(felt)
+      hole = spot["kind"] != core.BUMP     # a pothole is let go by distance: it is often steered around
+      cleared = tg["d"] < 12.0 and bool(felt) and not hole
       if cleared:
         tg["felt"] = felt[-1]
-      passed = cleared or tg["d"] < -15.0
+      passed = cleared or tg["d"] < (-HOLE_PAST_M if hole else -15.0)
       if (passed or turned or tg["off"] > 1.0 or tg["blind"] > BLIND_S or tg["blind_m"] > BLIND_M
           or now - tg["seen"] > 30.0):
         if passed:
           self.done[spot["id"]] = (now, self.odo)
+          # "slowed" (0.5.0) is a slowdown that happened: the limit had reached the car's speed, the system drove
+          # all the way, the planner hook did not say it was not limiting, and the car came down by 1 m/s or more
+          # to within 1.5 m/s of the asked speed at the spot. ("asked" counts the requests, as "slowed" did before.)
+          if (tg.get("bit") and tg["system"] and tg["vmin"] is not None and tg.get("v_bit") is not None and not tg.get("unlimited")
+              and tg["v_bit"] - tg["vmin"] >= 1.0 and tg["vmin"] <= self.pass_speed(spot) + 1.5):
+            self.stats["slowed"] += 1
         elif tg["go"]:
           self.resume = (now, tg)
         nxt = tg["next"]
         if nxt is not None and nxt["go"] and tg["d"] + nxt["gap"] > 0.0:
           self.promote = (now, nxt["spot"]["id"])
         self.finish_pass(tg, now)
-        if self.slow:
+        if hole and passed:
+          h = self.hole
+          h["seen"] = self.odo
+          if tg.get("bit"):
+            h["last"], h["last_v"] = self.odo, self.pass_speed(spot)
+            if h["run"] is None:
+              h["run"] = self.odo           # the first pothole of a stretch: ROUGH_MAX_M count from here
+        # With a pothole in the pair (so only with "Slow down for potholes" on): when the next spot is close and
+        # already being slowed for, no cancel goes out in between, so the planner never sees the limit lifted
+        # for a moment; the next target carries on within a step or two.
+        chain = (self.hole_slow and passed and nxt is not None and nxt["go"] and bool(tg.get("bit") or nxt.get("bit"))
+                 and (hole or nxt["spot"]["kind"] != core.BUMP) and 0.0 < tg["d"] + nxt["gap"] <= HOLE_HOLD_M)
+        if chain:
+          v_next, ahead = self.pass_speed(nxt["spot"]), tg["d"] + nxt["gap"]
+          limit = core.ramp_speed(v_next, ahead, nxt["brake"])
+          if hole and nxt["spot"]["kind"] != core.BUMP:
+            limit = min(limit, max(v_next, self.hole["last_v"]))     # pothole after pothole: the speed is held
+          pubs[1].send(SLOW.pack(mono, nxt["spot"]["id"], 5.0 + (limit * limit - v_next * v_next) / (2.0 * nxt["brake"]), v_next, nxt["brake"]))
+        elif self.slows(spot):
           pubs[1].send(SLOW.pack(mono, spot["id"], 0.0, 0.0, 0.0))  # cancel: the hook forgets this bump now
         tg = self.target = None
       else:
@@ -584,7 +808,64 @@ class Runtime:
               tg["next"] = None
         self.approach(sm, tg, v, mono, pubs)
     nearest = min([x for x in (pothole, (tg["d"], tg["spot"]) if tg and tg["d"] > 0 else bump) if x], key=lambda x: x[0], default=None)
-    self.road = "" if nearest is None else "%s %d m" % ("Bump" if nearest[1]["kind"] == core.BUMP else "Pothole", round(nearest[0] / 10) * 10)
+    if nearest is None:
+      self.road = self.trouble.get("plan", "")
+    else:
+      nxt = tg["next"] if tg else None
+      self.road = ("Bump " if nearest[1]["kind"] == core.BUMP else "Pothole ") + self.dist_text(nearest[0]) + (
+        ": slowing to " + self.speed_text(self.pass_speed(nearest[1])) if nxt is not None and nxt["spot"] is nearest[1] and nxt["go"]
+        and tg.get("bit") and tg["acting"] and "plan" not in self.trouble else self.road_state(tg if tg and tg["spot"] is nearest[1] else None))
+
+  def road_state(self, tg):
+    """The second half of the road card for a bump: slowing, or not slowing and why. Short enough for a glance."""
+    if tg is None or not self.slows(tg["spot"]):
+      return ""
+    if "plan" in self.trouble:
+      return ": NOT slowing? (planner part)"
+    if not self.inputs_ok:
+      return ": NOT slowing (no car data)"
+    if not tg["acting"]:
+      return ": you drive"                 # speed control is off, or a pedal is pressed
+    to = self.speed_text(self.pass_speed(tg["spot"]))
+    if tg["spot"]["kind"] != core.BUMP and self.hole["quit"]:
+      return ": rough road, not slowing"
+    if tg.get("bit") or tg["counted"]:
+      # the planner hook says every second whether it is really lowering the speed
+      return ": NOT slowing (planner)" if self.limiting() is False and tg.get("under") else ": slowing to " + to
+    if tg["go"]:
+      return ": will slow to " + to
+    if tg.get("fast"):
+      return ": not slowing, above " + self.speed_text(self.vmax)
+    if tg.get("held"):
+      return ": after the turn"
+    return ": too close to slow" if tg["refused"] else ""
+
+  def clean_passes(self, now, v):
+    """Spots the car is driving over (see core.passing): when one is 20 m and 4 s behind and was not felt, that
+    is a clean pass for it, if nothing speaks against judging: GPS stayed good, the speed over the spot was within
+    70-130% of the speed it was last felt at (a bump the car slows for is not judged at a speed it was never felt
+    at), the car never dropped to walking pace, not above the package's speed limit for a bump, not in a private
+    zone, no slow bump still waiting for its place. Once per spot and drive."""
+    for key, w in list(self.watch.items()):
+      w["lo"], w["hi"] = min(w["lo"], v), max(w["hi"], v)
+      if w["cross"] is None and self.odo >= w["at"]:
+        w["cross"], w["v"] = now, v
+      if w["cross"] is None or self.odo < w["at"] + 20.0 or now - w["cross"] < 4.0:
+        if not 0.0 <= now - w["set"] <= 60.0:
+          del self.watch[key]
+        continue
+      del self.watch[key]
+      self.judged.add(key)
+      s = w["spot"]
+      fv = s.get("fv")
+      if (self.felt.get(key, -1e9) >= w["set"] - 3.0 or self.bad_fix >= w["set"] or type(fv) not in (int, float)
+          or w["lo"] < 3.0 or not 0.7 * fv <= w["v"] <= 1.3 * fv or (s["kind"] == core.BUMP and w["hi"] > self.vmax)
+          or any(e["held"] is not None for e in self.events)):
+        continue
+      with self.lock:
+        if s["conf"] == 0 and not (self.home_zone and self.store.in_zone(s["lat"], s["lon"], ZONE_M)):
+          if self.store.clean_pass(s):
+            self.stats["gone"] = self.stats.get("gone", 0) + 1
 
   def new_target(self, bump, now, p):
     tg = dict(spot=bump[1], d=bump[0], gap=0.0, seen=now, start=now, loose=0.0, off=0.0, blind=0.0, blind_m=0.0, way=None, gap_m=0.0,
@@ -601,7 +882,7 @@ class Runtime:
 
   def approach(self, sm, tg, v, mono, pubs):
     cs, d = sm["carState"], tg["d"]
-    acting = bool(sm["selfdriveState"].enabled and sm["carControl"].longActive and not cs.gasPressed and not cs.brakePressed)
+    acting = bool(self.inputs_ok and sm["selfdriveState"].enabled and sm["carControl"].longActive and not cs.gasPressed and not cs.brakePressed)
     was, tg["acting"] = tg["acting"], acting
     if d < 40.0:
       if not acting:
@@ -611,7 +892,7 @@ class Runtime:
         tg["lead"] = True
     if abs(d) < 15.0:
       tg["vmin"] = v if tg["vmin"] is None else min(tg["vmin"], v)
-    if not self.slow:
+    if not (self.slow or self.hole_slow):
       return
     cancel = SLOW.pack(mono, tg["spot"]["id"], 0.0, 0.0, 0.0)
     nxt = tg["next"]
@@ -635,7 +916,24 @@ class Runtime:
       dc = d + c["gap"]
       if c is nxt and dc <= 0.0:
         continue
-      v_bump = self.bump_speed(c["spot"])
+      if not self.slows(c["spot"]):
+        continue                           # its own switch is off (bumps and potholes have one each)
+      hole = c["spot"]["kind"] != core.BUMP
+      if hole and self.hole["quit"]:
+        c["go"] = False                    # hole after hole: given up for this stretch of road
+        continue
+      v_bump = self.pass_speed(c["spot"])
+      # "Works below this speed" (0.5.0): while the car is fast (see lookahead), no slowdown starts, and one that
+      # was only prepared and has not reached the car's speed yet is dropped. One that is already slowing the car
+      # finishes. Not counted as refused. When the car comes back below the limit the start check below decides
+      # as always, so a bump that is too close by then is left to the driver.
+      if self.fast and not c.get("bit"):
+        c["go"], c["held"] = False, False
+        if c is tg:
+          tg["fast"] = True
+        continue
+      if c is tg:
+        tg["fast"] = False
       # Corner rule (0.4.1), for each of the two bumps by itself: while the car's heading is more than
       # CORNER_DEG from the bump's and the bump's learned approach turns that much before it (a stored point
       # nearer than the car still points elsewhere), the car may be going straight on instead: the first part
@@ -667,12 +965,38 @@ class Runtime:
           c["go"], c["brake"] = True, min(0.9, max(self.braking, need))
       if c["go"]:
         ramp = core.ramp_speed(v_bump, dc, c["brake"])
+        sent_d = dc
+        if hole:
+          # Potholes close together give one steady speed: up to HOLE_HOLD_M behind a pothole the car was slowed
+          # for, the limit does not rise above that pothole's speed (or this one's, if higher). The same while
+          # the pothole before this one is still the target.
+          h, cap = self.hole, None
+          if h["last"] is not None and self.odo - h["last"] + dc <= HOLE_HOLD_M:
+            cap = max(v_bump, h["last_v"])
+          if c is nxt and tg["spot"]["kind"] != core.BUMP and tg["go"] and c["gap"] <= HOLE_HOLD_M:
+            first = max(v_bump, core.ramp_speed(self.pass_speed(tg["spot"]), d, tg["brake"]))
+            cap = first if cap is None else min(cap, first)
+          if cap is not None:
+            cap = max(cap, v - self.braking * 0.05)   # a car that is faster comes down to it at the chosen braking, not in a step
+          if cap is not None and cap < ramp:
+            ramp = cap
+            sent_d = 5.0 + (ramp * ramp - v_bump * v_bump) / (2.0 * c["brake"])   # the distance that gives this limit in the hook
+        if ramp < v + 1.0:
+          c["bit"] = True                  # the limit has reached the car's speed: this slowdown is running
+        if c is tg:
+          tg["under"] = ramp < v - 1.0     # the car is clearly faster than it should be by now
         if c is tg and not tg["counted"] and ramp < v + 1.0:
-          tg["counted"] = True             # counted as a slowdown only once the limit really reaches the car's speed
-          self.stats["slowed"] += 1
+          tg["counted"] = True             # counted as asked only once the limit really reaches the car's speed
+          tg["v_bit"] = v
+          self.stats["asked"] += 1
+        if c is tg and tg.get("under") and self.limiting() is False:
+          tg["unlimited"] = True           # the hook says it is not lowering the speed although it should by now
+        if hole and ramp < v + 1.0:
+          self.hole["active"] = self.odo
         if best is None or ramp < best[0]:
-          best = (ramp, c["spot"]["id"], dc, v_bump, c["brake"])
-    if not tg.get("held") and tg["go"] == tg["refused"]:   # the card counts a bump as refused only while the car is not slowing for it
+          best = (ramp, c["spot"]["id"], sent_d, v_bump, c["brake"])
+    if (self.slows(tg["spot"]) and not (tg["spot"]["kind"] != core.BUMP and self.hole["quit"])
+        and not tg.get("held") and not tg.get("fast") and tg["go"] == tg["refused"]):   # the card counts a bump as refused only while the car is not slowing for it
       tg["refused"] = not tg["go"]
       self.stats["refused"] += 1 if tg["refused"] else -1
     if best is None:
@@ -684,12 +1008,12 @@ class Runtime:
     pubs[1].send(SLOW.pack(mono, best[1], best[2], best[3], best[4]))   # the lower of the two limits
 
   def finish_pass(self, tg, now):
-    if tg["d"] >= 12.0 or tg["vmin"] is None or tg["lead"]:
-      return
+    if tg["d"] >= 12.0 or tg["vmin"] is None or tg["lead"] or tg["spot"]["kind"] != core.BUMP:
+      return                               # nothing is learned from a pass over a pothole
     with self.lock:
       spot = tg["spot"]
       if not tg["system"]:
-        self.store.manual_speed(spot, tg["vmin"])      # the driver set the speed: remember it
+        self.store.manual_speed(spot, tg["vmin"], self.drive)   # the driver set the speed: remember it
       elif self.comfort and tg["counted"] and not self.override and not self.store.own_speed(spot) and tg.get("felt") is not None:
         # The car drove it. If it shook harder than the chosen comfort level, take this bump 10% slower next
         # time, but never below 70% of the driver's own speed (or of the fallback) and never below 10 km/h.
@@ -713,7 +1037,8 @@ class Runtime:
   def trip(self, driving):
     if driving and not self.driving:
       self.drive, self.started, self.trip_odo = self.drive_id(), False, self.odo
-      self.stats = dict(bumps=0, potholes=0, warned=0, slowed=0, refused=0)
+      self.stats = dict(bumps=0, potholes=0, warned=0, asked=0, slowed=0, refused=0)
+      self.seen, self.inputs_ok = {}, True
       # nothing from the previous drive may leak into this one
       self.fixes.clear(); self.trail.clear(); self.bump_times.clear(); self.shakes.clear()
       self.jolts, self.announced, self.target, self.last_now = [], {}, None, 0.0
@@ -721,6 +1046,12 @@ class Runtime:
       self.recent.clear()
       self.events = []
       self.bad_fix, self.heading, self.resume, self.promote = -1e9, 0.0, None, None
+      self.watch, self.judged, self.felt, self.fast = {}, set(), {}, False
+      self.hole = dict(run=None, active=-1e9, last=None, last_v=0.0, seen=-1e9, quit=False)
+      self.trouble, self.trip_at = {}, time.monotonic()
+      self.spoke, self.new_bump = -1e9, None
+      if self.hook:
+        self.hook.clear()
       self.frame, self.route, self.route_tries = None, None, 0
       self.yaw.update(raw=0.0, num=0.0, den=0.0, prev=None, last=None)
     if not driving and self.driving:
@@ -910,9 +1241,9 @@ class Runtime:
       elif name == "delete":
         s["conf"] = -1                     # kept as a marker so it is not learned again
       elif name in ("slower", "faster", "learned_speed"):
-        if s["kind"] != core.BUMP or (name == "learned_speed" and not self.store.own_speed(s)):
+        if not (s["kind"] == core.BUMP or self.hole_slow) or (name == "learned_speed" and not self.store.own_speed(s)):
           return
-        now = round(self.bump_speed(s) / KPH)
+        now = round(self.pass_speed(s) / KPH)
         self.store.set_speed(s, 0 if name == "learned_speed" else min(max(now + (SPEED_STEP if name == "faster" else -SPEED_STEP), 8), 40))
       else:
         return
@@ -941,8 +1272,8 @@ class Runtime:
       bumps = sum(s["kind"] == core.BUMP for s in spots)
       out = dict(status=self.status if not self.error else "Stopped (%s)" % self.error,
                  counts="%d speed bumps, %d potholes" % (bumps, len(spots) - bumps),
-                 last="%d bumps, %d potholes felt; %d warnings, %d slowdowns, %d refused" % (
-                   self.stats["bumps"], self.stats["potholes"], self.stats["warned"], self.stats["slowed"], self.stats["refused"]),
+                 last="%d bumps, %d potholes felt; %d warnings, %d slowed (%d asked), %d refused" % (
+                   self.stats["bumps"], self.stats["potholes"], self.stats["warned"], self.stats["slowed"], self.stats["asked"], self.stats["refused"]),
                  road=self.road, review="No spots yet", detail="", clips=self.clip_text)
       if self.layout_ok is False:
         out["status"] = "Sensor layout not supported: bumps are not detected"
@@ -956,15 +1287,24 @@ class Runtime:
         out["status"] = "Running; %d sensor errors (%s)" % (self.step_errors, self.step_error)
       elif self.faults and not self.error:
         out["status"] = "Running; %d internal errors" % self.faults
+      if self.trouble and not self.error and self.layout_ok is not False:
+        # what the hooks said about themselves comes first, and whatever else is wrong stays behind it
+        rest = out["status"].replace("Running; ", "")
+        out["status"] = "; ".join([self.trouble[k] for k in sorted(self.trouble)] + ([] if rest in ("Running", "Starting") else [rest]))
       if spots:
         self.review %= len(spots)
         s = spots[self.review]
         kind = "Speed bump" if s["kind"] == core.BUMP else "Pothole"
         out["review"] = "%d of %d: %s, %s" % (self.review + 1, len(spots), kind, "confirmed" if s["conf"] == 1 else "learned")
         age = max(0.0, self.wall() - s["t"]) / 86400 if s.get("t") else None
-        parts = ["%d drives" % s["n"], "strength %.1f" % s["peak"]]
+        parts = ["%d drives" % (self.store.bump_drives(s) if s["kind"] == core.BUMP else s["n"]), "strength %.1f" % s["peak"]]
         if s["kind"] == core.BUMP:
-          parts.append("passes at %d km/h (%s)" % (round(self.bump_speed(s) / KPH), self.speed_from(s)))
+          if self.slow and self.bump_wait(s):
+            parts.insert(0, self.bump_wait(s))
+          parts.append("passes at %s (%s)" % (self.speed_text(self.bump_speed(s)), self.speed_from(s)))
+        elif self.hole_slow:
+          parts.insert(0, "slows to %s%s" % (self.speed_text(self.pass_speed(s)), " (set by you)" if self.store.own_speed(s) else "")
+                       if self.hole_ok(s) else "not slowed for")
         if age is not None:
           parts.append("seen %d d ago" % age)
         parts.append("heading %s" % "N NE E SE S SW W NW".split()[int((s["hdg"] + 22.5) // 45) % 8])

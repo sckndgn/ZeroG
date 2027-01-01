@@ -48,14 +48,14 @@ def assets(folder):
   return result
 
 
-def edit_manifest(sdk, item, changes):
-  fields = {"name", "version", "author", "description", "notes", "testedOn", "vehicles", "channel", "experimental"}
+def edit_manifest(sdk, item, changes, drive_events=()):
+  fields = {"name", "version", "author", "discord", "issues", "description", "notes", "testedOn", "vehicles", "categories", "channel", "experimental"}
   sdk.require(isinstance(changes, dict) and changes.keys() <= fields | {"toggles", "service", "views"}, "Unsupported manifest change")
   for key in sorted(changes.keys() & fields):
     value = changes[key]
-    expected = list if key in ("testedOn", "vehicles") else bool if key == "experimental" else str
+    expected = list if key in ("testedOn", "vehicles", "categories") else bool if key in ("experimental", "issues") else str
     sdk.require(type(value) is expected, "Check " + key)
-    if not value and key in ("testedOn", "vehicles", "channel", "notes"):
+    if not value and key in ("testedOn", "vehicles", "categories", "channel", "notes", "discord", "issues"):
       item.pop(key, None)
     else:
       item[key] = value
@@ -76,12 +76,16 @@ def edit_manifest(sdk, item, changes):
   if "service" in changes:
     config = changes["service"]
     service = ext["service"]
-    sdk.require(config.keys() <= {"mode", "period", "events"}, "Check the service settings")
+    sdk.require(config.keys() <= {"mode", "period", "events", "shortcuts"}, "Check the service settings")
     if "events" in config:
       events = set(config["events"])
       sdk.require(events & {"message", "can"} == set(service["events"]) & {"message", "can"}, "Keep the message and CAN filters in your editor")
       extra = {sdk.EVENT_ACCESS[name] for name in events if name in sdk.EVENT_ACCESS}
+      if events.intersection(drive_events):
+        extra.add("vehicle")
       ext["access"] = sorted(set(ext["access"]) | extra)
+      if "shortcut" not in events:
+        service.pop("shortcuts", None)
     service.update(config)
   for key, options in changes.get("views", {}).items():
     view = next(v for v in ext["views"] if v["id"] == key)
@@ -104,7 +108,7 @@ def save(sdk, checkout, key, body):
   item = read_current()
   # Reject duplicate fields before reserializing a hand-edited file.
   sdk.release_module(checkout, "galaxy.zerog").decode(path.read_bytes())
-  edit_manifest(sdk, item, body["changes"])
+  edit_manifest(sdk, item, body["changes"], sdk.api(checkout).get("driveEvents", ()))
   raw = sdk.dumps(item).encode()
   sdk.require(len(raw) <= 256 * 1024, "Keep module.json under 256 KiB")
   sdk.run_catalog(checkout, "--check", "--check-manifest", "--only=" + key, draft=raw)
@@ -141,6 +145,7 @@ def dispatch(sdk, args, body):
     include = body.get("include", [])
     sdk.require(kind in sdk.KINDS and kind != "system" and set(include) <= set(sdk.ADDONS), "Choose a supported starter")
     return sdk.scaffold(Namespace(starpilot=checkout, kind=kind, id=key, include=include, name=body.get("name"),
+                                  experimental=body.get("experimental"),
                                   author=body.get("author") or "Developer", target=body.get("target"), repository=body.get("repository"),
                                   head_pose=body.get("headPose") is True,
                                   signal=body.get("signal"), platform=body.get("platform", []), radar_api=2 if kind == "radar" else None, dashcam=False))

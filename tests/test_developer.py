@@ -19,7 +19,7 @@ class DeveloperTools(unittest.TestCase):
     self.repo = Path(tmp.name)
     for file in ("zerog.py", "catalog.py", "studio.py", "studio.html"):
       shutil.copy(root / file, self.repo)
-    self.run_tool("create", "dashboard", "--kind", "dashboard")
+    self.run_tool("create", "--experimental", "true", "dashboard", "--kind", "dashboard")
 
   def run_tool(self, *args, success=True):
     result = subprocess.run([sys.executable, "-B", "zerog.py", *args], cwd=self.repo, timeout=30, capture_output=True, text=True, check=False,
@@ -27,11 +27,18 @@ class DeveloperTools(unittest.TestCase):
     self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
     return json.loads(result.stdout or result.stderr)
 
+  def test_hook_permissions_follow_checkout(self):
+    for key, target in (("webcam", "openpilot.system.webrtc.webrtcd:schedule_teardown"), ("navigation", "navigation.turn")):
+      self.run_tool("create", "--experimental", "false", key, "--kind", "hook", "--target", target)
+      item = json.loads((self.repo / "modules" / key / "module.json").read_bytes())
+      self.assertIn("python", item["extension"]["access"])
+      self.assertEqual("driving" in item["extension"]["access"], key == "navigation")
+
   def test_radar_api_versions(self):
     for version, expected in ((1, 7), (2, 11)):
       key = f"radar{version}"
       args = ["--radar-api", "2"] if version == 2 else []
-      self.run_tool("create", key, "--kind", "radar", "--platform", "DODGE_INTREPID_2003", "--dashcam", *args)
+      self.run_tool("create", "--experimental", "true", key, "--kind", "radar", "--platform", "TEST_PLATFORM", "--dashcam", *args)
       source = (self.repo / "modules" / key / "files/radar.py").read_text()
       self.assertEqual("fingerprint" in source, version == 2)
       result = self.run_tool("test", key)
@@ -43,7 +50,7 @@ class DeveloperTools(unittest.TestCase):
     self.assertIn("Radar API 2", report["results"][-1]["error"])
 
   def test_signal_dashboard(self):
-    self.run_tool("create", "scope", "--kind", "dashboard", "--signal", "vehicle.vEgo")
+    self.run_tool("create", "--experimental", "true", "scope", "--kind", "dashboard", "--signal", "vehicle.vEgo")
     path = self.repo / "modules/scope/module.json"
     spec = json.loads(path.read_bytes())["extension"]
     self.assertEqual(spec["service"]["mode"], "parked")
@@ -55,8 +62,29 @@ class DeveloperTools(unittest.TestCase):
     result = self.run_tool("replay", "scope", "--events", "samples", "--allow-code")
     self.assertEqual(result["results"][1]["data"], {"value": 18, "history": [12.5, 18]})
     self.assertEqual(result["results"][2]["data"]["history"], [])
-    self.run_tool("create", "invalid", "--kind", "dashboard", "--signal", "vehicle.unknown", success=False)
+    self.run_tool("create", "--experimental", "true", "invalid", "--kind", "dashboard", "--signal", "vehicle.unknown", success=False)
     self.assertFalse((self.repo / "modules/invalid").exists())
+
+  def test_shortcuts_are_a_separate_edition(self):
+    import studio
+    import zerog
+
+    path = self.repo / "modules/dashboard/module.json"
+    item = json.loads(path.read_bytes())
+    shortcut = {"events": ["shortcut"], "mode": "driving", "shortcuts": {"ping": "Ping"}}
+    item["extension"] = {"version": 1, "access": ["python"], "service": {"events": ["startup"]}}
+    studio.edit_manifest(zerog, item, {"service": shortcut})
+    self.assertIn("actions", item["extension"]["access"])
+    path.write_text(json.dumps(item))
+    self.run_tool("create", "--experimental", "true", "other", "--kind", "dashboard")
+    subprocess.run([sys.executable, "-B", "catalog.py", "--starpilot", str(self.checkout)], cwd=self.repo, check=True, timeout=30)
+    catalog = json.loads((self.repo / "zerog.json").read_bytes())
+    self.assertLess(catalog["format"], 17)
+    self.assertEqual(catalog["editions"][0]["format"], 17)
+    self.assertEqual(catalog["editions"][0]["modules"][0]["id"], "dashboard")
+    self.assertEqual(zerog.samples(None, None, shortcut), [{"event": "shortcut", "data": {"id": "ping"}}])
+    studio.edit_manifest(zerog, item, {"service": {"events": ["tick"]}})
+    self.assertNotIn("shortcuts", item["extension"]["service"])
 
   def test_manifest_form(self):
     from argparse import Namespace
@@ -141,9 +169,9 @@ class DeveloperTools(unittest.TestCase):
   def test_focus_includes_dependencies_and_ignores_unrelated_drafts(self):
     import zipfile
 
-    self.run_tool("create", "base", "--kind", "library")
-    self.run_tool("create", "shared", "--kind", "library")
-    self.run_tool("create", "draft")
+    self.run_tool("create", "--experimental", "true", "base", "--kind", "library")
+    self.run_tool("create", "--experimental", "true", "shared", "--kind", "library")
+    self.run_tool("create", "--experimental", "true", "draft")
     for name, dep in (("dashboard", "shared"), ("shared", "base")):
       path = self.repo / "modules" / name / "module.json"
       path.write_text(json.dumps(dict(json.loads(path.read_bytes()), depends={dep: "0.1.0"})))
@@ -188,7 +216,7 @@ class DeveloperTools(unittest.TestCase):
 
   def test_binding_and_direct_hook_preserve_recorded_stock(self):
     target = "openpilot.starpilot.ui.brand:home_description"
-    self.run_tool("create", "ui", "--kind", "hook", "--target", target)
+    self.run_tool("create", "--experimental", "true", "ui", "--kind", "hook", "--target", target)
     folder = self.repo / "modules/ui"
     manifest = folder / "module.json"
     item = json.loads(manifest.read_bytes())
@@ -204,8 +232,126 @@ class DeveloperTools(unittest.TestCase):
       data = self.run_tool("replay", "ui", "--binding", target, "--events", "events", "--allow-code")
       self.assertEqual(data["results"], [{"stock": {"label": "original"}, "result": {"label": "edited"}, "changed": True}])
 
+  def test_featured_checks_the_host_once_and_ignores_legacy_claims(self):
+    import contextlib
+    import io
+    import runpy
+    from unittest.mock import patch
+
+    def check(url, metadata, *, ok, status=200):
+      argv = ["catalog.py", "--check", "--featured", "--repo", url]
+      error = io.StringIO()
+      with patch.object(sys, "argv", argv), patch("http.client.HTTPSConnection") as client, contextlib.redirect_stderr(error):
+        response = client.return_value.getresponse.return_value
+        response.status = status
+        response.read.return_value = json.dumps(metadata).encode()
+        with self.assertRaises(SystemExit) as caught:
+          runpy.run_path(str(self.repo / "catalog.py"))
+        self.assertEqual(caught.exception.code == 0, ok, error.getvalue())
+      return client
+
+    github = "https://github.com/owner/modules"
+    client = check(github, {"has_issues": True}, ok=True)
+    client.assert_called_once_with("api.github.com", timeout=8)
+    client.return_value.request.assert_called_once_with("GET", "/repos/owner/modules", headers={"User-Agent": "ZeroG-Featured-Check"})
+    gitlab = "git@gitlab.com:group/team/modules.git"
+    client = check(gitlab, [], ok=True)
+    self.assertEqual(client.return_value.request.call_args.args[1], "/api/v4/projects/group%2Fteam%2Fmodules/issues?per_page=1")
+    check(gitlab, {}, status=403, ok=False)
+    check(github, {"has_issues": True, "archived": True}, ok=False)
+    check(github, {}, status=302, ok=False)
+    check("https://token@github.com/owner/modules", {}, ok=False).assert_not_called()
+    check("https://other.invalid/owner/modules", {}, ok=False).assert_not_called()
+    path = self.repo / "modules/dashboard/module.json"
+    path.write_text(json.dumps(dict(json.loads(path.read_bytes()), issues=True)))
+    check(github, {"has_issues": False}, ok=False)
+
+  def test_featured_contact_is_not_part_of_the_approved_package(self):
+    import studio
+    import zerog
+
+    path = self.repo / "modules/dashboard/module.json"
+    item = json.loads(path.read_bytes())
+    def catalog():
+      return json.loads(subprocess.check_output([sys.executable, "catalog.py", "--emit"], cwd=self.repo))
+    original = catalog()
+    def featured():
+      return subprocess.run([sys.executable, "catalog.py", "--featured", "--check", "--only", "dashboard"],
+                            cwd=self.repo, capture_output=True, text=True)
+    studio.edit_manifest(zerog, item, {"issues": True})
+    path.write_text(json.dumps(item))
+    self.assertEqual(catalog(), dict(original, issues={"dashboard": True}))
+    studio.edit_manifest(zerog, item, {"issues": False})
+    studio.edit_manifest(zerog, item, {"discord": "dev.name_1"})
+    path.write_text(json.dumps(item))
+    self.assertEqual(catalog(), dict(original, discord={"dashboard": "dev.name_1"}))
+    self.assertEqual(featured().returncode, 0)
+    for bad in ("@someone", "two..dots", "https://invalid", "a", "x" * 33):
+      path.write_text(json.dumps(dict(item, discord=bad)))
+      self.assertIn("Discord", self.run_tool("test", "dashboard", success=False)["results"][0]["error"])
+    studio.edit_manifest(zerog, item, {"discord": ""})
+    path.write_text(json.dumps(item))
+    self.assertEqual(catalog(), original)
+
+  def test_categories_are_optional_and_do_not_change_release_pins(self):
+    import studio
+    import zerog
+
+    choices = self.run_tool("api")["categories"]
+    self.assertIn("Vehicle Specific", choices)
+    path = self.repo / "modules/dashboard/module.json"
+    item = json.loads(path.read_bytes())
+    original = json.loads(subprocess.check_output([sys.executable, "catalog.py", "--emit"], cwd=self.repo))
+    self.assertNotIn("categories", original)
+    for index in range(0, len(choices), 3):
+      labels = choices[index:index + 3]
+      studio.edit_manifest(zerog, item, {"categories": labels})
+      path.write_text(json.dumps(item))
+      result = json.loads(subprocess.check_output([sys.executable, "catalog.py", "--emit"], cwd=self.repo))
+      self.assertEqual(result.pop("categories"), {"dashboard": labels})
+      self.assertEqual(result, original)
+    for bad in ["Themes", ["Unknown"], ["Sounds", "Sounds"], choices[:4], [None]]:
+      path.write_text(json.dumps(dict(item, categories=bad)))
+      failed = self.run_tool("test", "dashboard", success=False)
+      self.assertIn("categories", failed["results"][0]["error"])
+    studio.edit_manifest(zerog, item, {"categories": []})
+    self.assertNotIn("categories", item)
+
+  def test_named_driving_sounds(self):
+    import studio
+    import wave
+    import zerog
+
+    api = self.run_tool("api")
+    self.assertTrue(set(api["driveEvents"]) <= set(api["audioEvents"]) <= set(api["events"]))
+    self.assertIn("aol_engage", api["driveEvents"])
+    self.run_tool("create", "--experimental", "true", "tones", "--kind", "service")
+    folder = self.repo / "modules/tones"
+    path = folder / "module.json"
+    item = json.loads(path.read_bytes())
+    studio.edit_manifest(zerog, item, {"service": {"events": api["driveEvents"], "mode": "driving"}}, api["driveEvents"])
+    item["categories"] = ["Sounds"]
+    spec = item["extension"]
+    self.assertIn("vehicle", spec["access"])
+    spec["access"].append("audio")
+    spec["sounds"] = {event: "extension/tone.wav" for event in api["driveEvents"]}
+    with wave.open(str(folder / "files/extension/tone.wav"), "wb") as wav:
+      wav.setparams((1, 2, 48000, 0, "NONE", ""))
+      wav.writeframes(bytes(960))
+    path.write_text(json.dumps(item))
+    self.assertEqual(self.run_tool("test", "tones")["results"][0]["format"], 15)
+    old = self.repo / "old/openpilot/starpilot"
+    old.mkdir(parents=True)
+    (old / "zerog_api.json").write_text('{"Extensions":1,"Port":1,"ExternalPort":1}')
+    report = self.run_tool("test", "tones", "--against", "old", success=False)
+    self.assertIn("DriveEvents API", report["results"][-1]["error"])
+    catalog = json.loads(subprocess.check_output([sys.executable, "catalog.py", "--emit"], cwd=self.repo))
+    self.assertEqual([row["id"] for row in catalog["modules"]], ["dashboard"])
+    self.assertEqual(catalog["editions"][0]["format"], 15)
+    self.assertEqual(catalog["categories"], {"tones": ["Sounds"]})
+
   def test_workers_with_a_binding_and_older_release(self):
-    self.run_tool("create", "pipeline", "--kind", "controller", "--with", "workers")
+    self.run_tool("create", "--experimental", "true", "pipeline", "--kind", "controller", "--with", "workers")
     folder = self.repo / "modules/pipeline"
     item = json.loads((folder / "module.json").read_bytes())
     spec = item["extension"]
@@ -223,8 +369,8 @@ class DeveloperTools(unittest.TestCase):
     self.assertIn("step(context)", str(self.run_tool("test", "pipeline", success=False)))
 
   def test_head_pose_access_and_replay(self):
-    self.run_tool("create", "wrong", "--kind", "hook", "--target", "home.render", "--head-pose", success=False)
-    self.run_tool("create", "display", "--kind", "hook", "--target", "road.render", "--head-pose")
+    self.run_tool("create", "--experimental", "true", "wrong", "--kind", "hook", "--target", "home.render", "--head-pose", success=False)
+    self.run_tool("create", "--experimental", "true", "display", "--kind", "hook", "--target", "road.render", "--head-pose")
     folder = self.repo / "modules/display"
     spec = json.loads((folder / "module.json").read_bytes())["extension"]
     self.assertEqual(set(spec["access"]), {"python", "display", "head_pose"})
@@ -250,7 +396,7 @@ class DeveloperTools(unittest.TestCase):
     self.assertIn("HeadPose API", report["results"][-1]["error"])
 
   def test_replay_cannot_call_original_twice(self):
-    self.run_tool("create", "wrapper", "--kind", "starport")
+    self.run_tool("create", "--experimental", "true", "wrapper", "--kind", "starport")
     hook = self.repo / "modules/wrapper/files/extension/hooks.py"
     hook.write_text('def apply(next_call, settings, *args, **kwargs):\n  next_call()\n  return next_call()\n')
     (self.repo / "rows").write_text('{"stock": 0}\n')
@@ -259,7 +405,7 @@ class DeveloperTools(unittest.TestCase):
 
   def test_skipped_binding_cannot_report_a_successful_replay(self):
     target = "openpilot.starpilot.ui.brand:absent"
-    self.run_tool("create", "optional", "--kind", "starport")
+    self.run_tool("create", "--experimental", "true", "optional", "--kind", "starport")
     folder = self.repo / "modules/optional"
     manifest = folder / "module.json"
     item = json.loads(manifest.read_bytes())
@@ -314,8 +460,40 @@ class DeveloperTools(unittest.TestCase):
       self.assertIn("events line 3", error["error"])
       self.assertNotIn("RuntimeError", error["error"])
 
+  def test_experimental_is_required(self):
+    path = self.repo / "modules/dashboard/module.json"
+    module = json.loads(path.read_bytes())
+    module.pop("experimental")
+    for item in (module, *(dict(module, experimental=value) for value in (None, "true", 0, 1))):
+      path.write_text(json.dumps(item))
+      result = subprocess.run([sys.executable, "catalog.py", "--emit"], cwd=self.repo, capture_output=True, text=True)
+      self.assertNotEqual(result.returncode, 0)
+      self.assertIn("experimental", result.stderr)
+    result = subprocess.run([sys.executable, "zerog.py", "create", "missing"], cwd=self.repo, capture_output=True, text=True)
+    self.assertNotEqual(result.returncode, 0)
+    self.assertIn("--experimental", result.stderr)
+    self.assertFalse((self.repo / "modules/missing").exists())
+    self.run_tool("create", "public", "--experimental", "false")
+    self.assertIs(json.loads((self.repo / "modules/public/module.json").read_bytes())["experimental"], False)
+
+  def test_experimental_is_a_boolean_choice(self):
+    path = self.repo / "modules/dashboard/module.json"
+    module = json.loads(path.read_bytes())
+    self.run_tool("create", "--experimental", "true", "second", "--kind", "dashboard")
+    for flag in (True, False):
+      path.write_text(json.dumps(dict(module, experimental=flag)))
+      data = json.loads(subprocess.check_output([sys.executable, "catalog.py", "--emit"], cwd=self.repo))
+      self.assertEqual(data["format"], 10)
+      group = data if flag else data["editions"][0]
+      self.assertEqual(group["format"], 10 if flag else 16)
+      self.assertIs(next(p for p in group["modules"] if p["id"] == "dashboard")["experimental"], flag)
+    path.write_text(json.dumps(dict(module, experimental="false")))
+    result = subprocess.run([sys.executable, "catalog.py", "--emit"], cwd=self.repo, capture_output=True, text=True)
+    self.assertNotEqual(result.returncode, 0)
+    self.assertIn("true or false", result.stderr)
+
   def test_combined_starter_and_editions(self):
-    self.run_tool("create", "mixed", "--kind", "widget", "--with", "dashboard", "--with", "road",
+    self.run_tool("create", "--experimental", "true", "mixed", "--kind", "widget", "--with", "dashboard", "--with", "road",
                   "--with", "hook", "--target", "starport.distance")
     path = self.repo / "modules/mixed/module.json"
     item = json.loads(path.read_bytes())

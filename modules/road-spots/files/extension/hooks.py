@@ -1,4 +1,4 @@
-"""Road Spots hooks. Two in soundd (voice), one in the planner (speed bump slowdown).
+"""Road Spots hooks. Two in soundd (voice), one in the planner (slowdown before speed bumps and potholes).
 Rule for all three: the stock call always runs once and its result is returned unless a bump is really limiting
 speed. No file or network access per call; the only I/O is one small WAV read when soundd starts."""
 import math
@@ -8,12 +8,18 @@ import time
 
 KEY = 87                                  # our sound slot: positive and not an AudibleAlert value
 KEY_SAVED = 88                            # the second phrase ("Speed bump saved") has a slot of its own
-POTHOLE, SAVED = 1, 2                     # the kind of voice a packet asks for
+KEY_AHEAD = 89                            # ... and so has the third ("Speed bump ahead")
+POTHOLE, SAVED, AHEAD = 1, 2, 3           # the kind of voice a packet asks for
 VOICE_CHANNEL, SLOW_CHANNEL = "roadSpotsVoice", "roadSpotsSlow"
+PLAN_CHANNEL, SOUND_CHANNEL = "roadSpotsPlan", "roadSpotsSound"   # the hooks' own state, back to the service
+STATE = struct.Struct("<QB")              # monotonic ns, state bits (bit 1 is always set)
+PLAN_DEAD, PLAN_LIMITING = 2, 4
+SOUND_OK, SOUND_POTHOLE, SOUND_SAVED, SOUND_AHEAD = 2, 4, 8, 16
 FLOOR_NAME = "road-spots/pothole.wav"     # our entry in the loader's list of built-in sounds; not a stock file name
 # kind -> slot, file, name in the loader's list, switch (and its default), volume setting
 PHRASES = {POTHOLE: (KEY, "pothole.wav", FLOOR_NAME, "potholeVoice", True, "potholeVolume"),
-           SAVED: (KEY_SAVED, "bump_saved.wav", "road-spots/bump_saved.wav", "savedVoice", False, "savedVolume")}
+           SAVED: (KEY_SAVED, "bump_saved.wav", "road-spots/bump_saved.wav", "savedVoice", False, "savedVolume"),
+           AHEAD: (KEY_AHEAD, "bump_ahead.wav", "road-spots/bump_ahead.wav", "bumpVoice", False, "bumpVoiceVolume")}
 VOICE = struct.Struct("<QIB")             # monotonic ns, sequence number, kind (until 0.4.1: "<QI"; another size is ignored)
 SLOW = struct.Struct("<QIfff")            # monotonic ns, spot id, distance m, bump speed m/s, braking m/s2
 VOICE_MAX_AGE_NS = 400_000_000
@@ -21,6 +27,25 @@ SLOW_MAX_AGE_NS = 1_200_000_000        # the hook dead-reckons in between, so a 
 
 _sound = {"ok": False, "tried": False, "phrases": {}, "sock": None, "seq": None}
 _slow = {"sock": None, "planner": None, "packet": None, "dead": False}
+_told = {}                                # channel -> [sender or False, time of the last packet, bits sent]
+
+
+def _tell(channel, bits):
+  """Say on `channel` how this hook is doing: once a second, and at once when it changes. The service shows it
+  on its cards. Never raises and never waits; after one failure this process stays silent, which the service
+  reports as "not running"."""
+  try:
+    state = _told.get(channel)
+    if state is None:
+      from openpilot.cereal import messaging
+      state = _told[channel] = [messaging.pub_sock(channel), 0.0, None]
+    now = time.monotonic()
+    if state[0] is False or (bits == state[2] and now - state[1] < 1.0):
+      return
+    state[1], state[2] = now, bits
+    state[0].send(STATE.pack(time.monotonic_ns(), 1 | bits))
+  except Exception:
+    _told[channel] = [False, 0.0, None]
 
 
 def _gain(settings, name):
@@ -56,7 +81,7 @@ def _register(owner, settings):
     _sound["tried"] = True
     if owner.__dict__.get("native_audio") is not None:
       return                              # too late: stay silent for good
-    for kind in (POTHOLE, SAVED):         # the pothole warning first: if only one slot is free, it gets it
+    for kind in (POTHOLE, AHEAD, SAVED):  # the pothole warning first: if only one slot is free, it gets it
       key, name, _, switch, default, volume = PHRASES[kind]
       on = settings.get(switch, default) if isinstance(settings, dict) else default
       if on is not True or key in module.sound_list or len(module.sound_list) >= 16:
@@ -94,6 +119,8 @@ def sound_load(next_call, settings, *args, **kwargs):
 
 def sound_alert(next_call, settings, *args, **kwargs):
   result = next_call(*args, **kwargs)
+  _tell(SOUND_CHANNEL, (SOUND_OK if _sound["ok"] else 0) | (SOUND_POTHOLE if POTHOLE in _sound["phrases"] else 0)
+        | (SOUND_SAVED if SAVED in _sound["phrases"] else 0) | (SOUND_AHEAD if AHEAD in _sound["phrases"] else 0))
   if not _sound["ok"]:
     return result
   try:
@@ -110,9 +137,9 @@ def sound_alert(next_call, settings, *args, **kwargs):
         if phrase is not None:
           key = PHRASES[kind][0]
           none = sys.modules[type(owner).__module__].AudibleAlert.none
-          # Over a StarPilot alert: never. The pothole warning may also take over from "Speed bump saved",
-          # which is only information; nothing takes over from the pothole warning.
-          free = owner.current_alert == none or (kind == POTHOLE and owner.current_alert == KEY_SAVED)
+          # Over a StarPilot alert: never. The two warnings may also take over from "Speed bump saved",
+          # which is only information; nothing takes over from a warning.
+          free = owner.current_alert == none or (kind in (POTHOLE, AHEAD) and owner.current_alert == KEY_SAVED)
           if free and owner.loaded_sounds.get(key) is phrase:
             owner.update_alert(key)
   except Exception:
@@ -157,7 +184,10 @@ def _bump_limit(sm, CP, cruise_mps):
 
 def bump_speed(next_call, settings, *args, **kwargs):
   stock = next_call(*args, **kwargs)
+  if isinstance(settings, dict) and settings.get("bumpSlowdown", True) is not True and settings.get("potholeSlowdown", False) is not True:
+    return stock                          # both slowdown switches are off: this hook does nothing at all
   if _slow["dead"]:
+    _tell(PLAN_CHANNEL, PLAN_DEAD)
     return stock
   try:
     # cruise_ceiling(sm, CP, now_ns, cruise_mps, *, ...): today every caller passes these by position,
@@ -166,7 +196,10 @@ def bump_speed(next_call, settings, *args, **kwargs):
     limit = _bump_limit(given[0], given[1], given[3])
   except Exception:
     _slow["dead"] = True                  # one failure switches the slowdown off for this drive
+    _tell(PLAN_CHANNEL, PLAN_DEAD)
     return stock
+  if _slow["planner"]:                    # only the planner process reports: one sender per channel
+    _tell(PLAN_CHANNEL, PLAN_LIMITING if limit is not None else 0)
   if limit is None:
     return stock
   return limit if stock is None else min(stock, limit)

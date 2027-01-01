@@ -127,9 +127,17 @@ class JoltDetector:
 class SpotStore:
   """Spots per travel direction. A spot: id, kind, lat, lon, hdg, n (drives), conf (1 user confirmed,
   0 learned, -1 user deleted), peak, v (last manual passing speed m/s or 0), vs (speed set by the user for this
-  bump, m/s; missing or 0 = none), obs (recent positions), drive."""
+  bump, m/s; missing or 0 = none), obs (recent positions), drive. Since 0.5.0, all optional: fv (speed it was
+  last felt at), m (drives in a row on which it was passed and not felt), fast (drive count a bump first felt at
+  speed needs before it counts), vp ([speed, drive] of one unusual manual pass waiting to be confirmed), nb and db
+  (drives on which it was felt as a speed bump, and the last of them; a bump from an older file has no nb and its
+  n counts instead, so it works as it did)."""
   RADIUS, HEADING, KEEP = 12.0, 35.0, 9
   CELL = 0.003  # degrees, about 250-330 m
+  FAST_FELT = 50 / 3.6       # a bump first felt faster than this needs a second drive
+  FAST_PASS = 45 / 3.6       # a driver's own pass faster than this says: no need to slow here
+  UNUSUAL = 0.6              # a manual pass below this share of the stored speed (or above its inverse) must repeat
+  GONE_BUMP, GONE_POTHOLE = 3, 6   # clean drives in a row after which a learned spot is dropped
 
   def __init__(self, path=None, limit=4000):
     self.path, self.limit = path, limit
@@ -218,18 +226,20 @@ class SpotStore:
     return any(math.hypot(*offset_m(z[0], z[1], lat, lon)) <= radius for z in self.zones)
 
   def add_zone(self, lat, lon, radius):
-    """Remember a drive start or end, and forget learned spots around it (user-confirmed ones stay)."""
+    """Remember a drive start or end, and forget learned spots around it. Whatever the user decided stays:
+    confirmed spots, "never learn again" marks and spots with a speed of their own."""
     if not self.in_zone(lat, lon, radius / 2):
       self.zones = (self.zones + [[round(lat, 5), round(lon, 5)]])[-12:]
     before = len(self.spots)
-    self.spots = [s for s in self.spots if s["conf"] == 1 or math.hypot(*offset_m(lat, lon, s["lat"], s["lon"])) > radius]
+    self.spots = [s for s in self.spots if s["conf"] != 0 or self.own_speed(s)
+                  or math.hypot(*offset_m(lat, lon, s["lat"], s["lon"])) > radius]
     if len(self.spots) != before:
       self._index()
     self.dirty = True
 
   # -- learning
-  def observe(self, kind, lat, lon, hdg, peak, drive, now=0, path=None):
-    """One detection. Returns the spot it was added to."""
+  def observe(self, kind, lat, lon, hdg, peak, drive, now=0, path=None, v=None):
+    """One detection at car speed v (m/s, None = unknown). Returns the spot it was added to."""
     best = None
     for s in self.near(lat, lon):
       if bdiff(hdg, s["hdg"]) > self.HEADING:
@@ -248,8 +258,15 @@ class SpotStore:
       s = best[1]
     if s["conf"] == -1:
       return s                                   # the user deleted it: never learn it back
+    fresh = best is None
+    if kind == BUMP and s["kind"] == BUMP and "nb" not in s and not fresh:
+      s["nb"], s["db"] = s["n"], s["drive"]      # a bump from a file older than 0.5.0: its drives so far count as bump drives
     if kind == BUMP and s["kind"] == POTHOLE and s["conf"] == 0:
-      s["kind"] = BUMP                           # a pitch swing outranks a shake unless the user decided
+      s["kind"], fresh = BUMP, True              # a pitch swing outranks a shake unless the user decided
+    if kind == BUMP and s["kind"] == BUMP and s.get("db") != drive:
+      # Drives are counted per kind (0.5.0): the drives on which a spot was only a shake do not make it a bump
+      # that was "felt on 2 drives". n stays the count of all drives.
+      s["db"], s["nb"] = drive, (s.get("nb") if type(s.get("nb")) is int else 0) + 1
     if s["drive"] != drive:
       s["drive"] = drive
       s["n"] += 1
@@ -269,8 +286,16 @@ class SpotStore:
           self._index()                          # index out of step with the spots: rebuild it, never fail
         else:
           self.grid.setdefault(new, []).append(s)
-    s["peak"] = round(max(peak, s["peak"] * 0.8), 2)   # recent strength: an old strong shake fades, so a repaired
-                                                       # pothole goes quiet by itself
+    s["peak"] = round(max(peak, s["peak"] * 0.8), 2)   # recent strength; clean_pass() fades it when nothing is felt
+    s.pop("m", None)                             # felt again: the count of clean passes starts over
+    if v is not None and v > 0.0:
+      s["fv"] = round(v, 1)
+    if kind == BUMP and s["kind"] == BUMP:
+      if v is not None and v > self.FAST_FELT:
+        if fresh:
+          s["fast"] = s["nb"] + 1                # felt at speed and not known as a bump before: one more drive
+      else:
+        s.pop("fast", None)                      # felt at a speed where a pitch swing means a bump
     s["t"] = int(now)
     if len(self.spots) > self.limit:
       self._trim()
@@ -297,20 +322,80 @@ class SpotStore:
     s["paths"] = paths
 
   def _trim(self):
-    self.spots.sort(key=lambda s: (s["conf"] != 0, s["n"]), reverse=True)
+    """Over the limit: the oldest one-off potholes go first, then the oldest of the rest; user decisions last."""
+    self.spots.sort(key=lambda s: (s["conf"] != 0, s["kind"] == BUMP or s["n"] >= 2, s.get("t", 0)), reverse=True)
     del self.spots[self.limit * 9 // 10:]
     self._index()
+
+  def clean_pass(self, s):
+    """The car drove over learned spot s on its approach, with good GPS, at a speed it was felt at before, and
+    nothing was felt. Call at most once per drive. A pothole's strength fades, so it goes quiet (one new hit
+    brings it back); after GONE_BUMP / GONE_POTHOLE such drives in a row the spot is dropped. True = dropped.
+    Spots the user confirmed or gave a speed are never touched."""
+    if s["conf"] != 0 or self.own_speed(s):
+      return False
+    s["m"] = m = (s.get("m") if type(s.get("m")) is int else 0) + 1
+    if s["kind"] == POTHOLE:
+      s["peak"] = round(s["peak"] * 0.8, 2)
+    self.dirty = True
+    if m < (self.GONE_BUMP if s["kind"] == BUMP else self.GONE_POTHOLE):
+      return False
+    try:
+      self.spots.remove(s)
+    except ValueError:
+      return False
+    self._index()
+    return True
+
+  @classmethod
+  def waits(cls, s):
+    """How many more drives a bump first felt at speed needs before it counts (0 = none)."""
+    need = s.get("fast")
+    return max(0, need - cls.bump_drives(s)) if type(need) is int else 0
+
+  @staticmethod
+  def bump_drives(s):
+    """Drives on which s was felt as a speed bump (all its drives for a bump from a file older than 0.5.0)."""
+    return s["nb"] if type(s.get("nb")) is int else s["n"]
+
+  @classmethod
+  def driver_fast(cls, s):
+    """The driver's own last pass was faster than the package would ever take a bump: not a place to slow."""
+    v = s.get("v")
+    return type(v) in (int, float) and v > cls.FAST_PASS
 
   def spread_m(self, s):
     """Largest distance of a stored observation from the spot's position."""
     return max((math.hypot(*offset_m(s["lat"], s["lon"], o[0], o[1])) for o in s["obs"]), default=0.0)
 
-  def manual_speed(self, s, v):
-    """The driver's own speed over this bump. It also clears any comfort reduction."""
-    if v >= 5 / 3.6:                       # slower was a stop
-      s["v"] = round(min(max(v, 8 / 3.6), 40 / 3.6), 2)   # the package never asks for less than 8 or more than 40 km/h
-      s["vc"] = 0.0
-      self.dirty = True
+  def manual_speed(self, s, v, drive=""):
+    """The driver's own speed over this bump: the last pass counts, except one that is unlike the stored speed
+    (below UNUSUAL of it, or above its inverse: creeping in a queue, or missing the bump). Such a pass only waits
+    in "vp"; it becomes the speed when the next pass, on another drive, is like it, and is forgotten otherwise.
+    A stored speed of 10 km/h or less is often a creep itself: a faster pass up to FAST_PASS replaces it at once.
+    A new speed also clears any comfort reduction. The real speed is stored, also above 40 km/h (bump_speed()
+    never asks for more than 40, and driver_fast() reads it)."""
+    if v < 5 / 3.6:                        # slower was a stop
+      return
+    v = round(max(v, 8 / 3.6), 2)          # the package never asks for less than 8 km/h
+    like = lambda a, b: self.UNUSUAL * b <= a <= b / self.UNUSUAL
+    old, wait = s.get("v"), s.get("vp")
+    if type(wait) is not list or len(wait) != 2 or type(wait[0]) not in (int, float) or wait[0] <= 0:
+      wait = None
+    if type(old) in (int, float) and old > 0 and not like(v, old) and not (old <= 10 / 3.6 and old < v <= self.FAST_PASS):
+      if wait is None or wait[1] == drive:
+        if wait is None:
+          s["vp"] = [v, drive]             # the first unusual pass (a second report of the same pass changes nothing)
+          self.dirty = True
+        return
+      if not like(v, wait[0]):
+        s["vp"] = [v, drive]               # unlike the stored speed and unlike the waiting one: it waits instead
+        self.dirty = True
+        return
+    s["v"] = v
+    s.pop("vp", None)
+    s["vc"] = 0.0
+    self.dirty = True
 
   def set_speed(self, s, kph):
     """A crossing speed the user chose for this bump (8 to 40 km/h); 0 removes it. The learned speed stays."""
@@ -469,10 +554,28 @@ def ahead(store, lat, lon, hdg, speed, accept, horizon=250.0):
 REACH_M = 300.0         # no spot or approach point farther than this can match (250 m paths + 30 m + margin)
 
 
-def ahead_both(store, lat, lon, hdg, speed, pothole_ok, bump_ok, bump_horizon=250.0, skip=()):
+def passing(store, lat, lon, hdg):
+  """Learned spots (not user-decided) the car is about to drive over: (distance m, spot) for each one 5 to 30 m
+  ahead on its approach."""
+  k = EARTH * math.cos(math.radians(lat))
+  for s in store.near(lat, lon):
+    if s["conf"] != 0:
+      continue
+    n = (s["lat"] - lat) * EARTH
+    e = (s["lon"] - lon) * k
+    if n * n + e * e > 1600.0:
+      continue
+    d = locate(s, lat, lon, hdg)
+    if d is not None and 5.0 < d <= 30.0:
+      yield d, s
+
+
+def ahead_both(store, lat, lon, hdg, speed, pothole_ok, bump_ok, bump_horizon=250.0, skip=(), hole_ok=None):
   """One pass over the nearby spots: (nearest accepted pothole, nearest accepted bump), each (distance m, spot)
   or None. Same result as two ahead() calls. Most spots are dropped by a plain distance test before any
-  direction maths. Bumps whose id is in skip are left out (the one being approached, the one just crossed)."""
+  direction maths. Bumps whose id is in skip are left out (the one being approached, the one just crossed).
+  With hole_ok (0.5.0, "Slow down for potholes"), a pothole it accepts also competes for the second place, the
+  spot to slow for; the first place, the pothole to warn of, is not affected by that."""
   if speed < 3.0:
     return None, None
   pothole = bump = None
@@ -488,10 +591,15 @@ def ahead_both(store, lat, lon, hdg, speed, pothole_ok, bump_ok, bump_horizon=25
         d = locate(s, lat, lon, hdg)
         if d is not None and 0.0 < d <= bump_horizon and (bump is None or d < bump[0]):
           bump = (d, s)
-    elif pothole_ok(s):
-      d = locate(s, lat, lon, hdg)
-      if d is not None and 0.0 < d <= 250.0 and (pothole is None or d < pothole[0]):
-        pothole = (d, s)
+    else:
+      warn = pothole_ok(s)
+      slow = hole_ok is not None and s["id"] not in skip and hole_ok(s)
+      if warn or slow:
+        d = locate(s, lat, lon, hdg)
+        if warn and d is not None and 0.0 < d <= 250.0 and (pothole is None or d < pothole[0]):
+          pothole = (d, s)
+        if slow and d is not None and 0.0 < d <= bump_horizon and (bump is None or d < bump[0]):
+          bump = (d, s)
   return pothole, bump
 
 

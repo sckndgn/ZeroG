@@ -2,6 +2,21 @@
 
 The newest test version is on the `beta` branch. Nothing is released as finished yet.
 
+## 0.5.0 (1 January 2027)
+- New limit: Road Spots slows and learns bumps only below a speed you choose, 70 km/h or 45 mph at first.
+- New option: voice warning before speed bumps, off by default. It speaks early when the car can't slow in time.
+- New option: slow down for potholes, off by default.
+- A bump felt at high speed needs a second drive or your confirmation, and the car no longer slows for bumps you cross fast yourself.
+- One unusually slow or fast crossing no longer changes a bump's speed.
+- Repaired spots are forgotten after several smooth passes.
+- The Galaxy card and the road card show when the slowdown or the voice has stopped working, and why the car isn't slowing.
+- Stops a slowdown when the car's data stops coming.
+- At most one pothole warning in 10 seconds.
+- Parking near a spot no longer removes the speed you set for it, or your choice to never learn it again.
+- Pothole hits no longer count as speed bump drives.
+- "Slowed" on the Galaxy card now counts only when the car really slowed.
+- Road Spots Map is now 0.3.1 and needs Road Spots 0.5.0. Update both together.
+
 ## 0.4.2 (1 January 2027)
 - The "Pothole ahead" voice is louder.
 - New optional voice: "Speed bump saved", when a speed bump is stored for the first time. It's off by default.

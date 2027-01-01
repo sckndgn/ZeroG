@@ -20,9 +20,11 @@ Set `STARPILOT` to a clean copy of StarPilot you trust. The checker imports code
 
 ```sh
 export STARPILOT=../StarPilot
-python3 zerog.py create "$ID" --kind dashboard --author "$AUTHOR"
+python3 zerog.py create "$ID" --experimental true --kind dashboard --author "$AUTHOR"
 python3 zerog.py test "$ID"
 ```
+
+Every module needs an explicit choice. The examples use `--experimental true` to show the **Experimental** label. Use `--experimental false` to leave it off. In Studio, choose **Yes** or **No** under **Experimental?**.
 
 Set `ID` to the folder name you want and `AUTHOR` to the name you want people to see. The command makes `modules/<id>/module.json` and the files to go with it. Change the name and description before you send it to anybody.
 
@@ -44,9 +46,9 @@ Set `ID` to the folder name you want and `AUTHOR` to the name you want people to
 
 Run `python3 zerog.py studio` with `STARPILOT` set as above. Open the address it prints on this computer. Close the server with Ctrl+C when you're done.
 
-Start with **API explorer** if you already know what you want to read. Pick a signal and click **Create files** after filling in the package details. A dashboard gets a Python service, event subscriptions, permissions, a chart and a reset action. In the terminal use `python3 zerog.py create "$ID" --kind dashboard --signal vehicle.vEgo`. The part before the first dot is the event name. The rest is the field. The service starts in parked mode. You can also click **Create hook** next to a function.
+Start with **API explorer** if you already know what you want to read. Pick a signal and click **Create files** after filling in the package details. A dashboard gets a Python service, event subscriptions, permissions, a chart and a reset action. In the terminal use `python3 zerog.py create "$ID" --experimental true --kind dashboard --signal vehicle.vEgo`. The part before the first dot is the event name. The rest is the field. The service starts in parked mode. You can also click **Create hook** next to a function.
 
-1. Choose **New module** if you'd rather start with a template. Pick a starter and check the extra parts you want. You can put a Home widget, a road card, a page in Galaxy, a service and a hook in one module. You can also use `python3 zerog.py create "$ID" --kind widget --with road --with dashboard`. Add `--with hook --target "$TARGET"` for a function you found in **API explorer**.
+1. Choose **New module** if you'd rather start with a template. Pick a starter and check the extra parts you want. You can put a Home widget, a road card, a page in Galaxy, a service and a hook in one module. You can also use `python3 zerog.py create "$ID" --experimental true --kind widget --with road --with dashboard`. Add `--with hook --target "$TARGET"` for a function you found in **API explorer**.
 2. Open **Manifest**. Edit your listing, add switches, choose events and set up the display cards. Check the requested access. **Save manifest** validates your edits before writing `module.json`. Adding an event can add access. Remove unused permissions in your editor when you're done. Open `modules/$ID` in your editor. The starter gives you the files and wires up the switches. Write the code for your feature, change the labels and tap **Reload files**. Try each switch on its own. Only screens with a visible view appear in the preview. The StarBoard preview samples the palette and road colors.
 3. **Check compatibility** runs the same checks as `test`. Pass `--against PATH` when starting Studio to check another checkout too. Repeat it for each release. An older release may handle the rest of your catalog even if it can't use this package.
 4. For a service or hook you trust, select **Replay**. For a stream, try a few numbers and click **Fill events**. Review the handler before **Run once**. Choose **View output** and drag the slider to inspect the chart and cards. For your own inputs, paste one JSON object per line as described [below](#can-i-see-it-without-pushing-it). Replay runs Python as you. Check the output, CPU time and slowest call. The total time includes startup. You'll see the last 20 results and the preview can use the final service result. Try it on the comma before drawing conclusions about performance.
@@ -55,6 +57,40 @@ Start with **API explorer** if you already know what you want to read. Pick a si
 When you're ready to publish, **Checks & upload → Build catalog** checks the whole repo and replaces `zerog.json`. Review and commit the generated catalog with your changes.
 
 Use the [branch importer](#my-code-is-already-in-a-branch) for an existing System change. Studio won't pick a branch or publish anything for you.
+
+### Where should people report bugs?
+
+Turn on **Issues** in your GitHub or GitLab repo. That’s it. When someone taps **Report a problem** in **Galaxy → ZeroG → Installed**, they’ll see your issue tracker. They can check for an existing report before opening another one. You don’t need to publish a Discord username or add anything to your manifest.
+
+If you forked the example repo, check your own fork. Make sure the Issues page opens while you’re signed out.
+
+Want your package featured in Browse? Run this from your package repo, replacing `ID` with your module ID.
+
+```sh
+python3 catalog.py --check --featured --only ID
+```
+
+This checks the public tracker on `origin`. If you publish somewhere else, add `--repo` followed by the repo’s HTTPS URL. If you don’t use Issues, enter your public Discord username without the @ in **Studio → Manifest** or set `discord` in `module.json`. The checker accepts that instead. Only share a handle you want everyone to see.
+
+If you changed the manifest, run `python3 catalog.py` and commit both files. A contact change alone doesn’t need a version bump. If you just turned on Issues, refresh the source in Galaxy.
+
+[Open a ticket](https://firestar.link/discord) and paste your **Share package** link. We’ll check that people can reach you before we feature it. You can still build and share a module directly without a public contact.
+
+### Where should my package show up?
+
+Open **Manifest → Browse categories** in Studio and pick up to three. Think about where you'd look for it. If you made a chime, pick **Sounds**, even if you had to write a service to play it.
+
+**Vehicle Specific** covers anything meant for a particular car. You can use it for a single feature or a whole port. Set `vehicles` separately if the package should only install on certain cars.
+
+Editing `module.json` yourself? Put `categories` next to `name`. For a sound that's only useful on certain cars, the line would look like this.
+
+```json
+"categories": ["Sounds", "Vehicle Specific"]
+```
+
+Pick from **Themes**, **Sounds**, **Widgets**, **Vehicle Specific**, **Driving**, **Models**, **Navigation**, **Hardware**, **Connectivity**, **Utilities**, **System** and **Developer Tools**. Leave it out and Galaxy will use the package contents to pick for you.
+
+Use the latest `catalog.py`. Run `python3 catalog.py` and commit `zerog.json` along with `module.json`. If all you changed was the categories, keep the same version. The new labels show up after a source refresh. Older clients can still install the package.
 
 ### Where do I hook in?
 
@@ -152,6 +188,46 @@ modules/
       engage.wav
 ```
 
+## Can I play a sound for something else?
+
+Say you want Sad Trombone when you turn on steering, but you want cruise to sound like it always has. Use `aol_engage` in a service. Leave the regular `engage.wav` out of the top level of `files/`.
+
+1. Create a service in Studio. In **Manifest**, set it to **driving**, pick the events you want and save. Keep the generated `extension/service.py`. It gets the events even if you don't play a sound.
+2. Put your WAVs under `files/extension/`. Use short mono, 48 kHz, 16-bit PCM clips. Filenames are up to you.
+3. Open `module.json` in your editor. Keep the service's existing settings and access. Add `audio` to `extension.access` and add `sounds` alongside `service`. Paths start at `files/`. Here's the relevant part of `extension` for two different sounds.
+
+```json
+{
+  "version": 1,
+  "access": ["python", "vehicle", "audio"],
+  "service": {
+    "mode": "driving",
+    "events": ["aol_engage", "longitudinal_engage"]
+  },
+  "sounds": {
+    "aol_engage": "extension/steering.wav",
+    "longitudinal_engage": "extension/cruise.wav"
+  }
+}
+```
+
+| Event | When you'll hear it |
+| --- | --- |
+| `aol_engage`, `aol_disengage` | Steering first becomes active with AOL, then the driver pauses or disarms it. Arming alone and recovery from a temporary steering fault stay quiet. |
+| `longitudinal_engage`, `longitudinal_disengage` | Speed control turns on or off, including a separate longitudinal pause. |
+| `lead_acquired`, `lead_lost` | A lead appears or disappears for two consecutive samples. A radar fault doesn't count as losing the lead. |
+| `lead_departure`, `green_light` | StarPilot shows the corresponding departure alert. Turn on Lead Departing Alert or Green Light Alert for the one you want. |
+| `stop_confirmed` | The planner first reports a stop scene. This can happen before the car stops. |
+| `slc_detected` | The selected speed limit appears or changes. |
+| `slc_confirmation_requested` | SLC asks the driver to accept a limit. |
+| `slc_confirmed` | StarPilot accepts the matching pending limit. A timeout or rejection stays quiet. |
+
+The three SLC callbacks get `data["speedLimitMps"]`. The others get `{}`. If you just want to do something in `handle`, leave out `sounds` and `audio`. The existing `engage`, `disengage`, `onroad`, `offroad` and `action` events still work.
+
+Service clips play separately from StarPilot's built-in sounds. A module plays one clip at a time. A specific event takes priority over a generic one in the same sample. Keep clips short. Events are sampled about four times a second, so a brief transition can be missed. Use the existing alerts for driving decisions.
+
+Run `python3 zerog.py api` and look for `DriveEvents`, `audioEvents` and `driveEvents`. Run `python3 zerog.py test` and regenerate `zerog.json` with the latest `catalog.py`. Only packages that need these new events or depend on them move to format 15. Older clients can still see compatible packages in a mixed catalog.
+
 ## Check it before you push
 
 If you've got StarPilot checked out next to your ZeroG repo, activate StarPilot's Python environment and run this from ZeroG.
@@ -184,18 +260,20 @@ When you bump your module's version, check that list again. We don't want people
 
 ## Want a few people to try it first?
 
-Keep the working version on `main`. Put your test version on a branch called `beta` and have them add `your-username/repo-name@beta` in Galaxy. Under **Browse**, turn on **Show betas**. Disable the old copy before trying the other branch if they both change the same thing.
+Leave the working version on `main`. Put the changes on `testing` and give your testers `your-username/repo-name@testing` to paste into **Add source**. You can use any branch name. Run `python3 catalog.py` on each branch and commit the catalog with your changes.
 
-You can also put `"channel": "beta"` in one module's `module.json`. Versions like `1.1.0-beta.1` count as betas too. When you're ready, publish `1.1.0` on your normal branch and remove the beta field. Don't reuse the same version number.
+Packages from both branches show up in **Browse**. Open the package and pick the branch and version you want. Disable the other copy first if you already have it installed. Each branch keeps its own settings.
 
-If something's still a little sketchy, put `"experimental": true` in the manifest and explain why in `notes`. That's a separate warning. You can have an experimental module on either channel. Run `python3 catalog.py` and commit the new index with your changes.
+If your `module.json` is missing the flag, add `"experimental": true` or `"experimental": false`. Leave the quotes off the value. ZeroG rejects a missing flag or a string like `"false"`. Either way, your package shows up in Browse and users still review what it can do. Bump the version and rebuild the catalog if you change this after publishing.
+
+If you're supporting an older StarPilot release, test against it too. Older releases require `true` for extensions, hooks, radar, ports, system packages and model lists. The catalog builder puts those packages in format 16 when the label is off so older devices can still see other compatible packages in the repo.
 
 For a public repo, open your module and tap **Share package**. The other person can paste the link in **Add source**. It points to that specific copy. If you've pushed again and they can't find that revision, send a fresh link.
 
 ## What else can I put in files/?
 
 - **A theme.** Copy [theme.json](modules/starboard/files/theme.json). Try changing the text color first. Colors are `#RRGGBBAA`. The last two digits are opacity. Check both `compact` and `large`. If you want a sticker, add a transparent 768 × 256 RGBA PNG named `sticker.png` next to it.
-- **Pictures.** Put a JPG or PNG in `files/pictures/` and add `"pictures": ["pictures/intrepid.jpg"]` to `module.json`. You can also use `["sticker.png"]`. Keep each preview under 1 MiB.
+- **Pictures.** Put a JPG or PNG in `files/pictures/` and add `"pictures": ["pictures/preview.jpg"]` to `module.json`. You can also use `["sticker.png"]`. Keep each preview under 1 MiB.
 - **A vehicle restriction.** Set `"vehicles"` to a list of exact StarPilot platform IDs. Leave it out if the module works on everything. Don't use the marketing name here.
 
 Keep separate things separate. Somebody might actually like your theme and hate your sound. Give them two folders and let them pick. StarBoard themes can layer over each other. Two sounds can’t both own the engage clip.
@@ -227,11 +305,41 @@ A caret keeps the first nonzero component fixed. Pin a prerelease exactly. If yo
 
 Ranges, optional dependencies, text and private settings, CAN subscriptions and service messages need `Studio: 1` and catalog format 12. Run the generator once. It groups packages by the features they need in the same `zerog.json`. Check each package against the oldest release you're telling people it works on.
 
+## Steering wheel buttons and Quick Select
+
+In Studio, open **Manifest → Wheel buttons and Quick Select** on a module with a service. Choose **always** or **driving** under **Run service**. Click **+ Add shortcut**, enter an ID and a label, then save. Studio adds the event and the permission. You still write what the button does in `files/extension/service.py`.
+
+If you're editing `module.json` yourself, merge these fields into `extension`. Keep the events and permissions you already use.
+
+```json
+{
+  "version": 1,
+  "access": ["python", "actions"],
+  "service": {
+    "mode": "driving",
+    "events": ["shortcut"],
+    "shortcuts": {"toggle_overlay": "Toggle overlay"}
+  }
+}
+```
+
+Inside your existing `handle(event, data, context)`, check `event == "shortcut"` and `data["id"] == "toggle_overlay"`. Pick an ID you'll keep. You can change the label later without making everyone reassign their buttons.
+
+To test it on your computer, replay this line in Studio.
+
+```json
+{"event":"shortcut","data":{"id":"toggle_overlay"}}
+```
+
+On the comma, enable the module and restart if prompted. In Galaxy, go to **Wheel Controls → Set up**, pick the action under **ZeroG** and enable its Quick Select slot. Assign that number to a supported button. On a supported Tesla, select the action directly for a right wheel nudge or hold.
+
+You can offer up to eight shortcuts per service. Leave anything that needs the car to be parked on its regular Galaxy `action`. A shortcut runs onroad and a press can be dropped if your service is busy or unavailable.
+
 ## Service inputs
 
 Use `python3 zerog.py api` to see what the checkout already provides. Stick with the standard events if they have what you need.
 
-- **A field the user fills in.** Set `type` to `text` for up to 192 printable characters. Use `secret` for a webhook with a token. Give it an empty string as the default. The user fills it in directly in Galaxy. In the service, call `context.secret(key)` and handle `None`. The value stays out of regular settings, shared lists and restore points. A new package build can require entering it again. Don't print it or send it to a card. The service has access to the value.
+- **A field the user fills in.** Set `type` to `text` for up to 192 printable characters. Use `secret` for a webhook with a token. Give it an empty string as the default. The user fills it in directly in Galaxy. In the service, call `context.secret(key)` and handle `None`. The value stays out of regular settings, shared lists and restore points. Keep the same setting ID and type across updates so users only have to enter it once. Changing the source or package ID starts fresh. Don't print it or send it to a card. The service has access to the value.
 - **A few CAN IDs.** Add `can` to `extension.access` and `service.events`. Set `service.can` to a list of up to 16 unique `[bus, address]` pairs as integers. Read `data["frames"]`. Each frame includes `bus`, `address`, hex `data` and a monotonic `timestamp` in nanoseconds. You get the latest value sampled for each matching pair. You can't send frames here. Don't count packets or use this for a radar decoder.
 - **Data from another service.** Both packages need `messages` access and the same source. List topic names in `service.publish`. Send a dictionary with `context.emit(topic, fields)`. In the other module add `message` to `service.events` and list `ID/topic` strings under `service.subscribe`. The event dictionary is keyed by those strings. Allow for missed updates, an absent publisher and a restart. Keep the whole outgoing batch under 1 KiB and the combined subscription under 2 KiB.
 
@@ -262,7 +370,7 @@ If you ship **your own Panda firmware**, you still need [a matching build](#if-t
 Yes. If you keep a copy of a whole file in your repo because you wanted to change one line, check whether you can use a hook. You don't have to wait for us to add a setting or a plugin specifically for what you're doing.
 
 1. Find the Python file that **defines** the function. Use its import name, leave off `.py` and put a colon before the function name. For a method, include the class. Use `openpilot.…:function`, `openpilot.…:Class.method` or `opendbc.car.…:Class.method`. Replace the dots and names with the ones you found.
-2. In `module.json`, keep the usual ID, name, version, author and description. Set `experimental` to `true`. Add a `hooks` object. Each key is a target from step 1 and its value is the name of your function in `files/hooks.py`. Leave out `base`, `requires` and `port`.
+2. In `module.json`, keep the usual ID, name, version, author and description. Set `experimental` to `true` or `false`. Add a `hooks` object. Each key is a target from step 1 and its value is the name of your function in `files/hooks.py`. Leave out `base`, `requires` and `port`.
 3. Put your code in `files/hooks.py`. That one file can handle up to 64 targets. You can include pictures too. Keep setup at the top of the file to a minimum. ZeroG loads the file once to check it during installation and again when StarPilot imports a target.
 4. Run `python3 catalog.py --starpilot ../StarPilot` against a clean checkout you trust. Look for `"Hooks":1` in [the release's API list](https://github.com/StarPilotHQ/StarPilot/blob/testing/openpilot/starpilot/zerog_api.json). Basic hooks make the whole catalog format 8. [Hooks API 2](#hooks-api-2) uses format 9. If you still support older installs, put it on a separate branch.
 5. Commit the module and `zerog.json`. Install it over a direct Galaxy connection, restart while parked and check the result with your module on and off.
@@ -313,7 +421,7 @@ Don't save the call for later or start another task with it. Check cancellation 
 
 ## I just want to add my models
 
-Use `files/models.json`. Put one field in it called `repository` with the public Hugging Face or raw GitHub URL for your model repo. Set `experimental` to `true` in `module.json`. Leave out `port` and `base`.
+Use `files/models.json`. Put one field in it called `repository` with the public Hugging Face or raw GitHub URL for your model repo. Choose `true` or `false` for `experimental` in `module.json`. Leave out `port` and `base`.
 
 StarPilot looks for `<repository>/<compiler revision>/manifest.json`. Put your builds and list there. Keep the list under 32 KiB and use your own model IDs. [The model loader](https://github.com/StarPilotHQ/StarPilot/blob/testing/openpilot/starpilot/models/zerog_models.py) shows how it picks the compiler revision and checks the list.
 
@@ -324,7 +432,7 @@ Once people have your package, you can update the list in your repo. You don't n
 Yes. If you want to collect something while you drive and work on it after you park, keep both jobs in the same module. On your computer, point `STARPILOT` at your testing checkout and run this from the ZeroG repo. Set `ID` to your module ID.
 
 ```sh
-python3 zerog.py create "$ID" --kind controller --with workers
+python3 zerog.py create "$ID" --experimental true --kind controller --with workers
 python3 zerog.py test "$ID"
 ```
 
@@ -373,7 +481,7 @@ Use `lateral.controller` to wrap the factory and `longitudinal.controller` to wr
 
 ## How do I follow head movement?
 
-In Studio, choose **New module**, pick **hook**, enter `road.render` and check **Read head position and rotation**. If you use the terminal, replace `ID` with your package ID and run `python3 zerog.py create ID --kind hook --target road.render --head-pose`.
+In Studio, choose **New module**, pick **hook**, enter `road.render` and check **Read head position and rotation**. If you use the terminal, replace `ID` with your package ID and run `python3 zerog.py create ID --experimental true --kind hook --target road.render --head-pose`.
 
 Already have the hook? Add `display` and `head_pose` alongside `python` in `extension.access`. Use the named `road.render` binding. Check for `"HeadPose": 1` in `python3 zerog.py api` on the release you're targeting.
 
@@ -394,7 +502,7 @@ Yes. If the car doesn't have an active factory radar, all you need is a decoder.
 If you already have a working Radar API 1 module, you can leave it alone too. Use **Radar API 2** if you want to check which CAN IDs the car used at startup or tell someone why their radar isn't working.
 
 ```sh
-python3 zerog.py create "$ID" --kind radar --platform "$PLATFORM" --author "$AUTHOR" --radar-api 2
+python3 zerog.py create "$ID" --experimental true --kind radar --platform "$PLATFORM" --author "$AUTHOR" --radar-api 2
 ```
 
 Use the actual StarPilot platform ID. Repeat `--platform` for each supported car. Add `--dashcam` if the car runs in Dashcam Mode. The starter stays in `searching` until you write the decoder.
@@ -404,7 +512,7 @@ Use the actual StarPilot platform ID. Repeat `--platform` for each supported car
 3. Implement `update(self, packets, speed)`. Each packet pairs a timestamp in nanoseconds with a list of `(address, data, bus)` frames. Data is bytes. Speed is in m/s.
 4. Run `python3 zerog.py test "$ID"` and `python3 catalog.py --starpilot "$STARPILOT"`. API 2 needs catalog format 11. Older releases can't read that catalog. If you still need those releases, keep API 1 on a separate branch.
 
-Already have a decoder? Change `port.radar` from `1` to `2` and add the third argument. Keep `experimental` set to `true`, `port.firmware` set to `{}` and leave out `base`, `requires` and `system`. API 1 uses `Radar(platform, settings)`, takes the same packets and supports lists and `None` on format 7 or newer.
+Already have a decoder? Change `port.radar` from `1` to `2` and add the third argument. Keep `port.firmware` set to `{}` and leave out `base`, `requires` and `system`. API 1 uses `Radar(platform, settings)`, takes the same packets and supports lists and `None` on format 7 or newer.
 
 **What do I return?**
 
@@ -432,12 +540,12 @@ ZeroG runs one decoder per vehicle in a separate process. It doesn't add a CAN b
 
 Leave your code where it is. Fork the [example ZeroG repo](https://github.com/firestar5683/ZeroG) and keep the latest `catalog.py`. In a separate StarPilot checkout, check out the release you want people to install on. Fetch your feature branch there too. Leave the release checked out.
 
-Just want to try it? Run `python3 zerog.py create "$ID" --kind system --from FEATURE_BRANCH` from your ZeroG repo. Add `--platform PLATFORM_ID` for a car. This creates the module folder and leaves your catalog alone. Check it with `python3 zerog.py test "$ID"`.
+Just want to try it? Run `python3 zerog.py create "$ID" --experimental true --kind system --from FEATURE_BRANCH` from your ZeroG repo. Add `--platform PLATFORM_ID` for a car. This creates the module folder and leaves your catalog alone. Check it with `python3 zerog.py test "$ID"`.
 
 To create the folder and update the whole catalog in one go, use this command instead.
 
 ```sh
-python3 catalog.py --starpilot ../StarPilot --system MODULE_ID --from FEATURE_BRANCH --platform PLATFORM_ID
+python3 catalog.py --starpilot ../StarPilot --system MODULE_ID --experimental true --from FEATURE_BRANCH --platform PLATFORM_ID
 ```
 
 For a UI change, leave off `--platform PLATFORM_ID`. For multiple cars, repeat it. Add `--dashcam` only if all the cars you listed should be in Dashcam Mode.
@@ -450,26 +558,24 @@ You still need to [try it on the comma](#will-it-work-with-other-modules). A pac
 
 ## What about an actual port or a Panda change?
 
-Use the exporter from your StarPilot checkout. Give it the commit you started from and the commit with your changes. Use a new output folder. If the Intrepid port was the last commit and the destination folder was empty, you would run
+Use the exporter from your StarPilot checkout. Give it the commit you started from and the commit with your changes. If the last commit contains the whole port, use the commands below. Replace `MODULE_ID` with your package ID and start with an empty folder.
 
 ```sh
-python3 openpilot/starpilot/galaxy/zerog_source.py export HEAD^ HEAD ../ZeroG/modules/dodge-intrepid
-python3 openpilot/starpilot/galaxy/zerog_source.py compose HEAD^ ../ZeroG/modules/dodge-intrepid --output review.patch
+python3 openpilot/starpilot/galaxy/zerog_source.py export HEAD^ HEAD ../ZeroG/modules/MODULE_ID --experimental true
+python3 openpilot/starpilot/galaxy/zerog_source.py compose HEAD^ ../ZeroG/modules/MODULE_ID --output review.patch
 ```
 
 The exporter mirrors your changed files under `files/`, records deletions and saves the exact StarPilot base in `module.json`. Read the patch. Fill in what the port does, which cars you've actually tested and what still doesn't work. Then rebuild your catalog like you did for the sound.
-
-[The Intrepid](modules/dodge-intrepid) is a working example of a native port. Look in `files/opendbc_repo/opendbc/car/`. It registers its own platform and loads a vehicle interface. It still only runs in Dashcam Mode.
 
 ### Why does mine say Track compatibility?
 
 That's what you get if you just run the exporter. You can see what would conflict with a StarPilot update without running the port on your comma.
 
-If you want to install it from your own repo, open `module.json`. Keep the `base` and `requires` the exporter wrote. Set `experimental` to `true`. Add a `port` object with these three fields.
+If you want to install it from your own repo, open `module.json`. Keep the `base` and `requires` the exporter wrote. Set `experimental` to `true` or `false`. Add a `port` object with these three fields.
 
 | Field | What goes there |
 | --- | --- |
-| `platforms` | A list of the exact platform IDs your interface registers. On the Intrepid that's `DODGE_INTREPID_2003`. |
+| `platforms` | A list of the exact platform IDs your interface registers. |
 | `dashcam` | `true` if every interface in the list runs in Dashcam Mode. The installer checks each one. |
 | `firmware` | Use `{}` if the car runs on the Panda firmware that ships with StarPilot. Otherwise put the build results here. |
 
@@ -481,7 +587,7 @@ If your changes go beyond those folders, [build a system package](#what-if-i-cha
 
 Start with the exporter above. Keep the full file in the same folder under `files/`. The exporter puts the original Git blob ID in `requires`. If you copy files over by hand, you need to do that part too. From the StarPilot checkout, run `git rev-parse COMMIT:PATH` with your base commit and the file's path from the top of the repo.
 
-These shared files can go in an experimental port.
+These shared files can go in a port.
 
 - `openpilot/selfdrive/car/card.py`
 - `openpilot/selfdrive/controls/controlsd.py` and `openpilot/selfdrive/controls/plannerd.py`
@@ -526,7 +632,7 @@ For a complete local build, use `build` in place of `stage`, add `--trust-source
 
 ### Put the port together
 
-Make a small metadata file with `id`, `name`, `author`, `version` and `description`. Keep the full source files in your working module folders. Each folder needs its own `module.json` with the full `base` commit. Use one folder or several.
+Make a small metadata file with `id`, `name`, `author`, `version`, `description` and `experimental`. Set `experimental` to `true` or `false`. Keep the full source files in your working module folders. Each folder needs its own `module.json` with the full `base` commit. Use one folder or several.
 
 ```sh
 python3 -m openpilot.starpilot.galaxy.zerog_source pack-port <folder-one> <folder-two> \
