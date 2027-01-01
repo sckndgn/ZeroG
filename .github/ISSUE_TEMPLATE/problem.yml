@@ -1,0 +1,22 @@
+name: Problem or idea
+description: Something went wrong with Road Spots, or you have an idea
+body:
+  - type: markdown
+    attributes:
+      value: "**Please don't post your spot file, drive logs, routes or map screenshots.** They show where you drive."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, or what is your idea?
+    validations:
+      required: true
+  - type: input
+    id: car
+    attributes:
+      label: Car and comma device
+      placeholder: "Toyota Corolla Hybrid 2022, comma 4"
+  - type: input
+    id: versions
+    attributes:
+      label: Road Spots and StarPilot versions
+      placeholder: "Road Spots 0.4.2, StarPilot 7.1.5 testing"
