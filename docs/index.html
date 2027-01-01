@@ -61,16 +61,18 @@ details{border-bottom:1px solid var(--line)}summary{font-weight:600;font-size:19
 <p>So it only helps on roads you've driven before. It knows nothing about a bump you meet for the first time.</p></div></div></div></section>
 <section class="band" id="how"><div class="in"><h2>How it works</h2><div class="two">
 <div><h3>1. It feels the road</h3><p>A pothole gives a short, hard shake on the accelerometer's X axis, the one that points up and down. A speed bump also tips the nose up and then down, and that is how Road Spots tells them apart.</p>
-<h3>2. It saves the spot</h3><p>It stores the place, the direction of travel and your speed. The other side of the street is a separate spot, so teach both directions. A bump counts after one drive and a pothole after two.</p>
+<h3>2. It saves the spot</h3><p>It stores the place, the direction of travel and your speed. The other side of the street is a separate spot, so teach both directions. A bump counts after one drive and a pothole after two. A bump first felt above 50 km/h also needs a second drive, or your confirmation.</p>
 <p>A bump crossed very gently, or a flat one crossed fast, may move the car too little to be noticed.</p>
+<p>If a road gets repaired, the spot goes away by itself. A speed bump is forgotten after three smooth crossings on different drives. A pothole gets weaker with every smooth pass and is forgotten after six. Spots you confirmed, or gave a speed, stay.</p>
 <h3>3. You review it while parked</h3><p>Tap the Road Spots card in Galaxy to go through your spots, newest first. Please delete anything that isn't real.</p></div>
-<div><h3>4. It slows down before a bump</h3><p>This happens only while StarPilot controls the speed. It can only lower the speed, never raise it. When the car feels the bump pass, the normal speed returns.</p>
-<p>It crosses the bump at the first of these speeds that exists:</p><ol><li>the speed you set for that bump</li><li>the one speed you set for every bump</li><li>your own speed the last time you crossed it yourself</li><li>20 km/h, which you can change</li></ol>
-<h3>5. It warns you about potholes</h3><p>You hear “Pothole ahead” about 4 seconds before a known pothole. The car doesn't brake for it. The voice never plays over a driving alert.</p><p>If you like, it can also say “Speed bump saved” when it stores a new speed bump. That voice is off by default.</p></div></div>
+<div><h3>4. It slows down before a bump</h3><p>This happens only while StarPilot controls the speed, and only below the speed you choose (70 km/h or 45 mph at first). It can only lower the speed, never raise it. When the car feels the bump pass, the normal speed returns.</p>
+<p>It crosses the bump at the first of these speeds that exists:</p><ol><li>the speed you set for that bump</li><li>the one speed you set for every bump</li><li>your own speed the last time you crossed it yourself</li><li>20 km/h, which you can change</li></ol><p>One unusual crossing, much slower or faster than before, doesn't count until you repeat it. If you last crossed a bump yourself above 45 km/h, the car doesn't slow for it, unless you set a speed for that bump.</p>
+<h3>5. It warns you about potholes</h3><p>You hear “Pothole ahead” about 4 seconds before a known pothole, at most once in 10 seconds. The voice never plays over a driving alert.</p><p>These are off until you turn them on:</p><ul><li><b>Slow down for potholes.</b> On a road with hole after hole, the car holds one lower speed and gives up after 300 m.</li><li><b>“Speed bump ahead”</b>, also when you control the speed yourself, and early when the car can't slow in time.</li><li><b>“Speed bump saved”</b>, when a new bump is stored.</li></ul></div></div>
 <h3>When it leaves the bump to you</h3><ul>
 <li><b>You press the gas or brake:</b> Road Spots lets go at once. When you release the pedal, it continues only if there is still room to brake gently.</li>
 <li><b>The bump is around a sharp corner:</b> it can't know if you will turn, so it waits until you have taken the corner. Please brake for the corner yourself.</li>
-<li><b>It finds the bump too late:</b> if the bump would need more than one and a half times your chosen braking strength, it doesn't start. The Galaxy card counts these as <b>refused</b>.</li>
+<li><b>It finds the bump too late:</b> if the bump would need more than one and a half times your chosen braking strength, it doesn't start. For a bump you take at 18 km/h, that happens above about 64 km/h with gentle braking, 78 with normal and 89 with firm. The Galaxy card counts these as <b>refused</b>.</li>
+<li><b>You drive faster than the limit you chose:</b> then it doesn't slow for any spot and learns no new bumps.</li>
 <li><b>GPS drops out:</b> for a bump it's already approaching, it continues for up to 10 seconds or 150 m. It can't see a bump it first reaches without GPS.</li></ul>
 <h3>When it can slow for nothing</h3><ul>
 <li><b>The bump is on a road that forks off gently:</b> if that road leaves at less than about 50° and the bump is close behind the fork, the car can slow down although you stay on the main road. Press the gas to keep your speed.</li></ul>
@@ -97,37 +99,45 @@ details{border-bottom:1px solid var(--line)}summary{font-weight:600;font-size:19
 <h3>Your first drives</h3><p>Start carefully, on a quiet road you know. Cross each bump yourself first, at the speed you like. On the next drive, let StarPilot control the speed and be ready to brake at every bump. Afterwards, check the list in Galaxy.</p>
 <p>A version that only speaks and never changes driving is planned. It isn't published yet.</p></div></section>
 <section class="band" id="options"><div class="in"><h2>What you can change in Galaxy</h2><p>Find them in <b>ZeroG → Installed → Road Spots → Settings</b>. Restart the comma while parked to apply a change.</p>
-<h3>Most used</h3>
+<p>The other speed settings are always in km/h. 20 km/h is about 12 mph, and 30 is about 19.</p><h3>Most used</h3>
 <table class="stack"><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead><tbody>
-<tr><th scope="row">Slow down for speed bumps</th><td data-l="Default">On</td><td>The switch for everything that changes driving.</td></tr>
+<tr><th scope="row">Slow down for speed bumps</th><td data-l="Default">On</td><td>Changes driving. Turns the slowdown for speed bumps on or off.</td></tr>
+<tr><th scope="row">Works below this speed (km/h)</th><td data-l="Default">70</td><td>Above this speed the car doesn't slow for any spot and learns no new bumps. Used when StarPilot shows km/h. From 30 to 130.</td></tr>
+<tr><th scope="row">Works below this speed (mph)</th><td data-l="Default">45</td><td>The same limit, used when StarPilot shows miles. From 20 to 80.</td></tr>
 <tr><th scope="row">Braking strength before a bump</th><td data-l="Default">Gentle</td><td>Gentle starts earliest. Normal and firm start later and can still handle bumps found late. They brake at 0.4, 0.6 and 0.8 m/s².</td></tr>
-<tr><th scope="row">Speed over every bump</th><td data-l="Default">0 (learned)</td><td>Sets one speed for all bumps, up to 40 km/h. A speed you set for a single bump still wins.</td></tr>
+<tr><th scope="row">Speed over every bump</th><td data-l="Default">0 (learned)</td><td>Sets one speed for all bumps, up to 40 km/h. A speed you set for a single bump still wins, and bumps you last crossed yourself above 45 km/h are left alone.</td></tr>
 <tr><th scope="row">Voice warning before potholes</th><td data-l="Default">On</td><td>Turns the “Pothole ahead” voice on or off.</td></tr>
+<tr><th scope="row">Voice warning before speed bumps</th><td data-l="Default">Off</td><td>Says “Speed bump ahead”, also when you control the speed.</td></tr>
+<tr><th scope="row">Slow down for potholes</th><td data-l="Default">Off</td><td>Changes driving. Only for potholes that also get a voice warning.</td></tr>
 <tr><th scope="row">Pothole voice volume</th><td data-l="Default">100%</td><td>From 10 to 100%.</td></tr>
-<tr><th scope="row">Show the next spot on the road screen</th><td data-l="Default">Off</td><td>A small card with the distance to the next spot.</td></tr></tbody></table>
+<tr><th scope="row">Show the next spot on the road screen</th><td data-l="Default">Off</td><td>A small card with the distance to the next spot. For a bump it also shows whether the car is slowing, or why not.</td></tr></tbody></table>
 <details><summary>More about speed bumps</summary>
 <table class="stack"><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead><tbody>
 <tr><th scope="row">Speed over a bump with no manual pass yet</th><td data-l="Default">20 km/h</td><td>Used until you've crossed the bump yourself. From 10 to 40 km/h.</td></tr>
 <tr><th scope="row">Speed bump: drives before it counts</th><td data-l="Default">1</td><td>Raise it to 2 or 3 for more certainty before the car slows.</td></tr>
 <tr><th scope="row">Speed bump detection sensitivity</th><td data-l="Default">Normal</td><td>High also finds gentle ramps. Low finds only clear bumps.</td></tr>
 <tr><th scope="row">Lower a bump's speed after a harsh pass</th><td data-l="Default">Off</td><td>If the car shook too hard, it takes that bump 10% slower next time. Crossing it yourself resets this.</td></tr>
+<tr><th scope="row">Speed bump voice volume</th><td data-l="Default">100%</td><td>From 10 to 100%.</td></tr>
 <tr><th scope="row">Voice when a new speed bump is saved</th><td data-l="Default">Off</td><td>Says “Speed bump saved” once, when a bump is stored for the first time.</td></tr>
 <tr><th scope="row">Bump saved voice volume</th><td data-l="Default">100%</td><td>From 10 to 100%.</td></tr></tbody></table></details>
 <details><summary>More about potholes</summary>
 <table class="stack"><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead><tbody>
 <tr><th scope="row">Pothole warning time</th><td data-l="Default">4 s</td><td>From 2 to 8 seconds ahead.</td></tr>
 <tr><th scope="row">Pothole strength needed for a warning</th><td data-l="Default">60</td><td>From 30 to 80. Lower gives more warnings, including for small holes.</td></tr>
-<tr><th scope="row">Pothole: drives before it counts</th><td data-l="Default">2</td><td>Raise it if you get warnings for things that aren't potholes.</td></tr></tbody></table></details>
+<tr><th scope="row">Pothole: drives before it counts</th><td data-l="Default">2</td><td>Raise it if you get warnings for things that aren't potholes.</td></tr>
+<tr><th scope="row">Speed over a pothole</th><td data-l="Default">30 km/h</td><td>Only used when the car slows for potholes. From 20 to 50 km/h.</td></tr></tbody></table></details>
 <details><summary>Learning, privacy and clips</summary>
 <table class="stack"><thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead><tbody>
 <tr><th scope="row">Learn new spots while driving</th><td data-l="Default">On</td><td>Turn it off to keep only the spots you already have.</td></tr>
-<tr><th scope="row">Keep 100 m around trip start and end private</th><td data-l="Default">On</td><td>Nothing is learned near the places where drives start or end.</td></tr>
+<tr><th scope="row">Keep 100 m around trip start and end private</th><td data-l="Default">On</td><td>No spots are learned within 100 m of where your last 12 drives started or ended.</td></tr>
 <tr><th scope="row">Keep a short road clip of each spot</th><td data-l="Default">Off</td><td>While parked, saves a few seconds of road video per spot for the map page, 50 MB in all. Clips can show other cars and number plates.</td></tr></tbody></table></details>
 </div></section>
 <section class="band alt" id="problems"><div class="in"><h2>When something isn't right</h2><table class="stack"><thead><tr><th scope="col">What you see</th><th scope="col">What to do</th></tr></thead><tbody>
 <tr><th scope="row">It missed a bump it knows</th><td>Look at “refused” on the card. If it went up, the bump was found too late: try normal or firm braking.</td></tr>
+<tr><th scope="row">It never slows for one bump</th><td>Look at that bump in Galaxy. It says why, for example “needs 1 more drive” or “you pass at 55 km/h”. Confirm it or set a speed to change that.</td></tr>
+<tr><th scope="row">“NOT slowing” on a card</th><td>The slowdown has stopped working. Brake yourself, and restart the comma while parked.</td></tr>
 <tr><th scope="row">It slows too early</th><td>Choose normal or firm braking.</td></tr>
-<tr><th scope="row">It crosses too fast or too slow</th><td>Set a speed for that bump in Galaxy, or cross it once yourself at the speed you want, with no car close ahead.</td></tr>
+<tr><th scope="row">It crosses too fast or too slow</th><td>Set a speed for that bump in Galaxy, or cross it yourself at the speed you want, with no car close ahead. A big change only counts after the second time.</td></tr>
 <tr><th scope="row">It slows where there is nothing</th><td>Delete the spot in Galaxy while parked.</td></tr>
 <tr><th scope="row">A bump near home is never learned</th><td>It's probably inside the private 100 m. You can turn that setting off.</td></tr>
 <tr><th scope="row">The voice is hard to hear</th><td>Set the voice volume to 100%, and also raise StarPilot's own <b>General Prompt</b> volume in Galaxy.</td></tr>
@@ -136,7 +146,7 @@ details{border-bottom:1px solid var(--line)}summary{font-weight:600;font-size:19
 <tr><th scope="row">“Sensor layout not supported”</th><td>Your device isn't mounted or built like the comma 4 we tested, so speed bumps aren't detected.</td></tr>
 <tr><th scope="row">“Running; saving failed”</th><td>The comma couldn't write its file, often because storage is full. Free some space.</td></tr></tbody></table>
 <h3>Report a problem</h3><p>Open an issue <a href="https://github.com/sckndgn/ZeroG/issues">on GitHub</a> with your car, StarPilot version, Road Spots version and what happened. Please don't post your spot file, drive logs or map screenshots, because they show where you drive.</p>
-<h3>Turn it off</h3><p>To stop only the slowdown, switch off <b>Slow down for speed bumps</b> and restart. To remove everything, disable or uninstall Road Spots in ZeroG and restart. If the background service stops by itself, the car returns to normal StarPilot driving in just over a second.</p></div></section>
+<h3>Turn it off</h3><p>To stop only the slowdown, switch off <b>Slow down for speed bumps</b> and <b>Slow down for potholes</b>, and restart. To remove everything, disable or uninstall Road Spots in ZeroG and restart. If the background service stops by itself, the car returns to normal StarPilot driving in just over a second.</p></div></section>
 <section class="band" id="tests"><div class="in"><h2>Tested a lot offline, very little on the road</h2>
 <div class="figs"><div><b>71 hours</b><span>offline: 3,847 km of recorded drives, replayed on a computer</span></div><div><b>9 of 10</b><span>known bumps where the slowdown was active in that replay</span></div></div>
 <div class="two"><div><h3>What the offline test showed</h3><p>The slowdown was active at about 9 of 10 crossings of known bumps, and rarely where it wasn't needed. It would have missed the rest.</p><p>A replay can't show how the car, the brakes or a driver would really react.</p></div>
@@ -146,7 +156,7 @@ details{border-bottom:1px solid var(--line)}summary{font-weight:600;font-size:19
 <section class="band alt" id="privacy"><div class="in"><h2>Your spots stay on your comma</h2><ul>
 <li>Road Spots has no network access and sends nothing. The list of spots is a file on the device. Only the optional map package can show it on your home network.</li>
 <li>That file still shows roads you drive, so don't share it.</li>
-<li>The places where your last 12 drives started or ended get a private circle of 100 m. The centres of those circles are stored in the same file.</li>
+<li>The places where your last 12 drives started or ended get a private circle of 100 m. The centres of those circles are stored in the same file, and the saved way to a bump just outside can start inside the circle.</li>
 <li>Shakes felt only once are forgotten after 60 days.</li>
 <li>Uninstalling Road Spots doesn't delete the list. Your spots are still there if you install it again, but also if you sell the comma, so reset the device first.</li></ul><h3>An idea for later</h3><p>One day, spots like these could help train driving models that recognise bumps by themselves. Nothing like that is built today. If it ever is, it should be off by default and ask you first.</p></div></section>
 <section class="band" id="thanks"><div class="in"><h2>Thank you, eyezenheim2</h2>

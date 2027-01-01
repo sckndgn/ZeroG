@@ -19,9 +19,10 @@ On a dark country road, you often see a speed bump too late to brake gently. The
 ## What it does
 
 - **Learns while you drive.** It saves the place, the direction and your speed.
-- **Slows down for known speed bumps** while StarPilot controls the speed. It uses the speed you set for that bump, or your own last speed there. It can only lower the speed.
-- **Warns about known potholes** by voice, about 4 seconds ahead. It doesn't brake for them.
-- **Tells you when it saves a new speed bump**, if you turn that voice on.
+- **Slows down for known speed bumps** while StarPilot controls the speed. It uses the speed you set for that bump, or your own last speed there. It can only lower the speed, and it works only below a speed you choose (70 km/h or 45 mph at first).
+- **Warns about known potholes** by voice, about 4 seconds ahead. If you turn it on, the car also slows down for them.
+- **Can also speak before speed bumps** and when it saves a new one. Both voices are off at first.
+- **Forgets repaired spots** after several smooth passes.
 - **Lets you correct it** in Galaxy while parked, or on an optional [map](https://sckndgn.github.io/ZeroG/#map) on your home Wi-Fi. The map is a separate package, because it needs network access.
 - **Keeps your spots on the comma.** Road Spots has no network access.
 

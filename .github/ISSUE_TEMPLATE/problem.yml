@@ -19,4 +19,4 @@ body:
     id: versions
     attributes:
       label: Road Spots and StarPilot versions
-      placeholder: "Road Spots 0.4.2, StarPilot 7.1.5 testing"
+      placeholder: "Road Spots 0.5.0, StarPilot 7.1.5 testing"
