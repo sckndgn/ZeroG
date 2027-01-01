@@ -6,7 +6,7 @@
       "id": "road-spots",
       "name": "Road Spots",
       "author": "sckndgn",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "experimental": true,
       "description": "Learns potholes and speed bumps from the device's own motion sensors, per travel direction. Speaks a warning before known potholes and eases the car down before known speed bumps. Everything stays on the device.",
       "notes": "Changes driving, so StarPilot only allows this version on Konik; the voice-only version works on comma connect. With 'Slow down for speed bumps' on, the planner's target speed is lowered before a known bump while StarPilot controls speed. It can only lower speed. Turn the switch off and restart to return to stock. The voice warning and the sensor reading use interfaces outside the documented ZeroG events and may break with a StarPilot update. Sensor layout is verified on the comma 4 only. Pothole detection is based on eyezenheim2's pothole project (github.com/eyezenheim2/openpilot, MIT). The voice is Piper's en_US-ljspeech-medium, trained on the public-domain LJ Speech recordings. Road clips need a StarPilot build from late December 2026 or newer. All settings apply after a restart.",
@@ -31,6 +31,33 @@
           "default": true,
           "label": "Voice warning before potholes",
           "description": "Says 'Pothole ahead' at the prompt volume, never over an alert. Restart to apply."
+        },
+        {
+          "id": "potholeVolume",
+          "type": "slider",
+          "min": 10,
+          "max": 100,
+          "step": 10,
+          "default": 100,
+          "label": "Pothole voice volume (%)",
+          "description": "100 is the loudest. StarPilot's own Prompt volume (General, Alert volumes), Auto and mute apply on top, so set that high too if the voice is hard to hear. Restart to apply."
+        },
+        {
+          "id": "savedVoice",
+          "type": "toggle",
+          "default": false,
+          "label": "Voice when a new speed bump is saved",
+          "description": "Says \"Speed bump saved\" once when a bump is stored for the first time. Not for bumps already known, not inside the private zone. Restart to apply."
+        },
+        {
+          "id": "savedVolume",
+          "type": "slider",
+          "min": 10,
+          "max": 100,
+          "step": 10,
+          "default": 100,
+          "label": "Bump saved voice volume (%)",
+          "description": "100 is the loudest. StarPilot's own Prompt volume (General, Alert volumes), Auto and mute apply on top, so set that high too if the voice is hard to hear. Restart to apply."
         },
         {
           "id": "potholeWarnSeconds",
@@ -181,12 +208,10 @@
           },
           "bindings": {
             "audio.load": {
-              "handler": "sound_load",
-              "when": "potholeVoice"
+              "handler": "sound_load"
             },
             "openpilot.selfdrive.ui.soundd:Soundd.get_audible_alert": {
-              "handler": "sound_alert",
-              "when": "potholeVoice"
+              "handler": "sound_alert"
             },
             "navigation.speed": {
               "handler": "bump_speed",
@@ -317,14 +342,19 @@
       },
       "files": [
         {
+          "path": "extension/bump_saved.wav",
+          "size": 131450,
+          "sha256": "100541632d6e89ae5f051ab7321723a25b33abfa12af9f2af536a610d7e145f5"
+        },
+        {
           "path": "extension/core.py",
           "size": 22339,
           "sha256": "017a9cb1ccfa885dab873470b1f98d351c38b9e8b5141e40d51a91594ed5bb92"
         },
         {
           "path": "extension/hooks.py",
-          "size": 6775,
-          "sha256": "455324620fdcaf1b6ffb7bb678c6096a15e34989bfc0d914659b0a3feb360348"
+          "size": 8953,
+          "sha256": "d6e36b3d454644841d950be335c471312f98de5f74d61106eac8fa2a937073f4"
         },
         {
           "path": "extension/jolts.license.txt",
@@ -333,13 +363,13 @@
         },
         {
           "path": "extension/pothole.wav",
-          "size": 80720,
-          "sha256": "15339f142b3f609371ba427c0c047fc35ae71909fb0fdfb091ad2b5da5901aca"
+          "size": 80726,
+          "sha256": "6b909b73b756ece1b60d8122a06bb859172f84c278fb55618569f1c51e6c1cd0"
         },
         {
           "path": "extension/service.py",
-          "size": 49854,
-          "sha256": "f0cb00dd46ac33073a74421d66b5b264572658278871436b5328b5e9128a5b20"
+          "size": 52947,
+          "sha256": "1d0f6fa9e28e410faf1162a23914ff6b4fb80f56e9c999cdfb86de563a3093f1"
         },
         {
           "path": "extension/worker_clips.py",

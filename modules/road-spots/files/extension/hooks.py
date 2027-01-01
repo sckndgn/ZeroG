@@ -7,58 +7,88 @@ import sys
 import time
 
 KEY = 87                                  # our sound slot: positive and not an AudibleAlert value
+KEY_SAVED = 88                            # the second phrase ("Speed bump saved") has a slot of its own
+POTHOLE, SAVED = 1, 2                     # the kind of voice a packet asks for
 VOICE_CHANNEL, SLOW_CHANNEL = "roadSpotsVoice", "roadSpotsSlow"
 FLOOR_NAME = "road-spots/pothole.wav"     # our entry in the loader's list of built-in sounds; not a stock file name
-VOICE = struct.Struct("<QI")              # monotonic ns, sequence number
+# kind -> slot, file, name in the loader's list, switch (and its default), volume setting
+PHRASES = {POTHOLE: (KEY, "pothole.wav", FLOOR_NAME, "potholeVoice", True, "potholeVolume"),
+           SAVED: (KEY_SAVED, "bump_saved.wav", "road-spots/bump_saved.wav", "savedVoice", False, "savedVolume")}
+VOICE = struct.Struct("<QIB")             # monotonic ns, sequence number, kind (until 0.4.1: "<QI"; another size is ignored)
 SLOW = struct.Struct("<QIfff")            # monotonic ns, spot id, distance m, bump speed m/s, braking m/s2
 VOICE_MAX_AGE_NS = 400_000_000
 SLOW_MAX_AGE_NS = 1_200_000_000        # the hook dead-reckons in between, so a short stall of the worker is fine
 
-_sound = {"ok": False, "tried": False, "phrase": None, "sock": None, "seq": None}
+_sound = {"ok": False, "tried": False, "phrases": {}, "sock": None, "seq": None}
 _slow = {"sock": None, "planner": None, "packet": None, "dead": False}
 
 
-def _load_phrase():
+def _gain(settings, name):
+  """The volume setting as a factor: 0.1 to 1.0, and 1.0 for anything that is not such a number. The files are
+  as loud as they can cleanly be; the setting only makes a phrase quieter, so nothing can clip here."""
+  value = settings.get(name) if isinstance(settings, dict) else None
+  if type(value) not in (int, float) or not 10 <= value <= 100:
+    return 1.0
+  return float(value) / 100.0
+
+
+def _load_phrase(name, gain=1.0):
   import os
   import wave
   import numpy as np
-  with wave.open(os.path.join(os.path.dirname(__file__), "pothole.wav"), "rb") as w:
+  with wave.open(os.path.join(os.path.dirname(__file__), name), "rb") as w:
     if (w.getnchannels(), w.getsampwidth(), w.getframerate()) != (1, 2, 48000) or not 1 <= w.getnframes() <= 144000:
       raise ValueError("phrase must be mono 16-bit 48 kHz, at most 3 s")
     data = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
   if data.ndim != 1 or not 1 <= len(data) <= 144000 or not bool(np.isfinite(data).all()):
     raise ValueError("invalid phrase samples")
-  return np.ascontiguousarray(data)
+  if gain != 1.0:
+    # The volume setting goes into the samples once, here. StarPilot's Prompt volume, Auto and mute apply on top.
+    data = data * np.float32(gain)
+  return np.ascontiguousarray(data, dtype=np.float32)
 
 
-def _register(owner):
-  """Add our slot to soundd. Runs after every stock load_sounds call; cheap when nothing changed."""
+def _register(owner, settings):
+  """Add our slots to soundd. Runs after every stock load_sounds call; cheap when nothing changed."""
   module = sys.modules[type(owner).__module__]
+  phrases = _sound["phrases"]
   if not _sound["tried"]:
     _sound["tried"] = True
-    if owner.__dict__.get("native_audio") is not None or KEY in module.sound_list or len(module.sound_list) >= 16:
-      return                              # too late or no room: stay silent for good
-    _sound["phrase"] = _load_phrase()
-    # An existing file name keeps the stock loader's file list unchanged; the samples are swapped below.
-    module.sound_list[KEY] = ("warning.wav", 1, module.MAX_VOLUME)
-    module.ALERT_VOLUME_KEYS[KEY] = "PromptVolume"
-    _sound["ok"] = True
-  if _sound["ok"] and owner.loaded_sounds.get(KEY) is not _sound["phrase"]:
-    owner.loaded_sounds[KEY] = _sound["phrase"]      # always the same array object
-  if _sound["ok"]:
-    # StarPilot keeps its own built-in sounds at half volume or more when the volume is on Auto. Give the phrase the
-    # same minimum, or it is hard to hear in a quiet car. If the loader ever changes shape, play without the minimum.
-    known = getattr(getattr(owner, "pack_loader", None), "builtin_sounds", None)
-    if type(known) is dict and known.get(FLOOR_NAME) is not _sound["phrase"]:
-      known[FLOOR_NAME] = _sound["phrase"]
+    if owner.__dict__.get("native_audio") is not None:
+      return                              # too late: stay silent for good
+    for kind in (POTHOLE, SAVED):         # the pothole warning first: if only one slot is free, it gets it
+      key, name, _, switch, default, volume = PHRASES[kind]
+      on = settings.get(switch, default) if isinstance(settings, dict) else default
+      if on is not True or key in module.sound_list or len(module.sound_list) >= 16:
+        continue                          # switched off, or no room: this phrase stays silent for good
+      try:
+        phrase = _load_phrase(name, _gain(settings, volume))
+      except Exception:
+        continue                          # a missing or bad file silences its own phrase only
+      # An existing file name keeps the stock loader's file list unchanged; the samples are swapped below.
+      module.sound_list[key] = ("warning.wav", 1, module.MAX_VOLUME)
+      module.ALERT_VOLUME_KEYS[key] = "PromptVolume"
+      phrases[kind] = phrase
+    _sound["ok"] = bool(phrases)
+  if not _sound["ok"]:
+    return
+  # StarPilot keeps its own built-in sounds at half volume or more when the volume is on Auto. Give the phrases the
+  # same minimum, or they are hard to hear in a quiet car. If the loader ever changes shape, play without the minimum.
+  known = getattr(getattr(owner, "pack_loader", None), "builtin_sounds", None)
+  for kind, phrase in phrases.items():
+    key, _, floor = PHRASES[kind][:3]
+    if owner.loaded_sounds.get(key) is not phrase:
+      owner.loaded_sounds[key] = phrase              # always the same array object
+    if type(known) is dict and known.get(floor) is not phrase:
+      known[floor] = phrase
 
 
 def sound_load(next_call, settings, *args, **kwargs):
   result = next_call(*args, **kwargs)
   try:
-    _register(args[0])
+    _register(args[0], settings)
   except Exception:
-    _sound["ok"] = False                  # never trigger the slot if anything went wrong
+    _sound["ok"] = False                  # never trigger a slot if anything went wrong
   return result
 
 
@@ -73,12 +103,18 @@ def sound_alert(next_call, settings, *args, **kwargs):
       _sound["sock"] = messaging.sub_sock(VOICE_CHANNEL, conflate=True)
     packet = _sound["sock"].receive(non_blocking=True)
     if packet is not None and len(packet) == VOICE.size:
-      stamp, seq = VOICE.unpack(packet)
+      stamp, seq, kind = VOICE.unpack(packet)
       if seq != _sound["seq"] and 0 <= time.monotonic_ns() - stamp <= VOICE_MAX_AGE_NS:
         _sound["seq"] = seq               # consumed even if an alert has priority: never play it late
-        none = sys.modules[type(owner).__module__].AudibleAlert.none
-        if owner.current_alert == none and owner.loaded_sounds.get(KEY) is _sound["phrase"]:
-          owner.update_alert(KEY)
+        phrase = _sound["phrases"].get(kind)
+        if phrase is not None:
+          key = PHRASES[kind][0]
+          none = sys.modules[type(owner).__module__].AudibleAlert.none
+          # Over a StarPilot alert: never. The pothole warning may also take over from "Speed bump saved",
+          # which is only information; nothing takes over from the pothole warning.
+          free = owner.current_alert == none or (kind == POTHOLE and owner.current_alert == KEY_SAVED)
+          if free and owner.loaded_sounds.get(key) is phrase:
+            owner.update_alert(key)
   except Exception:
     _sound["ok"] = False
   return result

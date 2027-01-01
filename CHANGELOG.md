@@ -2,21 +2,27 @@
 
 The newest test version is on the `beta` branch. Nothing is released as finished yet.
 
+## 0.4.2 (1 January 2027)
+- The "Pothole ahead" voice is louder.
+- New optional voice: "Speed bump saved", when a speed bump is stored for the first time. It's off by default.
+- Each voice has its own volume setting.
+- Starts slowing earlier for a bump after a long bend, where 0.4.1 could start too late.
+- Known limit: if a side road leaves at less than about 50° and the bump is close behind it, the car can also slow when you stay on the main road. Thanks to firestar4430 for finding this.
+- Road Spots Map stays at 0.3.0.
+
 ## 0.4.1 (31 December 2026)
 - Doesn't slow for a speed bump around a sharp corner until the car has taken the corner. In a road test, 0.3.0 slowed for such a bump although the car went straight on.
 - Measures the distance to the second of two bumps correctly when one of them is around a corner.
 - Known limit: a bump right after a sharp corner is no longer prepared for before the corner. The car starts slowing for it after the turn.
-- Not tested on the road yet. Road Spots Map stays at 0.3.0.
+- Road Spots Map stays at 0.3.0.
 
 ## 0.4.0 (30 December 2026)
 - You can set your own speed for a single bump, in Galaxy or on the map. It stays until you change it.
 - One button now switches a spot between speed bump and pothole.
-- Not tested on the road yet.
 
 ## 0.3.0 (30 December 2026)
 - Keeps a known bump when the learned way to it has gaps. In a road test, 0.2.0 lost a bump because of this.
 - Optional short road clips for the map page, off by default.
-- One short road test (6 minutes, 2 km): it slowed well for 3 known bumps, including the one 0.2.0 had lost, and once for a bump around a corner that the car didn't take.
 
 ## 0.2.0 (30 December 2026)
 - Works with the new optional Road Spots Map package: see and correct your spots on a map while parked.

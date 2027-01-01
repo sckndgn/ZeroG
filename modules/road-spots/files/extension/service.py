@@ -21,7 +21,10 @@ except ImportError:                       # local simulation loads this file wit
   _spec.loader.exec_module(core)
 
 VOICE_CHANNEL, SLOW_CHANNEL = "roadSpotsVoice", "roadSpotsSlow"
-VOICE = struct.Struct("<QI")
+VOICE = struct.Struct("<QIB")            # monotonic ns, sequence number, kind
+VOICE_POTHOLE, VOICE_SAVED = 1, 2
+SAVED_MAX_S = 6.0                       # "Speed bump saved" is spoken at most this long after the bump was felt
+SAVED_QUIET_S = 2.0                     # ... and not this soon after a pothole warning was sent
 SLOW = struct.Struct("<QIfff")
 ZONE_M = 100.0
 LEARN_PEAK = 3.0
@@ -31,6 +34,9 @@ CLEAN_M, CLEAN_S = 2.5, 5.0             # a position is "clean" at this accuracy
 BLIND_S, BLIND_M = 10.0, 150.0          # how long and how far a bump is approached on the car's speed alone, without GPS
 TURN_DEG = 25.0                         # turning this much away from the learned approach without GPS ends the approach
 GAP_M = 150.0                           # how far a bump is approached through a stretch for which no approach point is stored
+CORNER_NOTICE_S = 1.5                   # time allowed for noticing that the turn was made (GPS age, one step)
+CORNER_ROOM_M = 10.0                    # the least room assumed behind a corner
+CORNER_LIMIT = 2.5                      # x the chosen braking: the start limit after a held corner
 CORNER_DEG = 50.0                       # with more turn than this still to come on the learned approach, slowing waits for the turn
 RESUME_S = 15.0                         # a bump lost while slowing for it and found again this soon is simply continued
 SWING = {"low": 3.5, "normal": 3.0, "high": 2.5}
@@ -55,6 +61,7 @@ class Runtime:
     self.learn = s.get("learn", True)
     self.home_zone = s.get("homeZone", True)
     self.voice = s.get("potholeVoice", True)
+    self.saved_voice = s.get("savedVoice", False) is True
     self.warn_s = float(s.get("potholeWarnSeconds", 4))
     self.min_peak = s.get("potholeMinPeak", 60) / 10.0
     self.pothole_passes = int(s.get("potholeMinPasses", 2))
@@ -90,6 +97,7 @@ class Runtime:
     self.heading = 0.0
     self.resume = self.promote = None    # (time, target) lost while slowing; (time, spot id) of a second bump already slowing
     self.seq, self.voice_left, self.voice_packet = 0, 0, None
+    self.voice_kind, self.spoke, self.new_bump = VOICE_POTHOLE, -1e9, None
     self.announced = {}
     self.target = None                   # bump being approached: dict(spot, armed, refused, vmin, system, lead)
     self.stats = dict(bumps=0, potholes=0, warned=0, slowed=0, refused=0)
@@ -178,7 +186,7 @@ class Runtime:
             self.step(sm, gyro, accel, pubs)
           elif self.voice_left:                # "Test voice" in Galaxy while parked
             self.voice_left -= 1
-            pubs[0].send(VOICE.pack(time.monotonic_ns(), self.seq))
+            pubs[0].send(VOICE.pack(time.monotonic_ns(), self.seq, self.voice_kind))
           failures = 0
         except Exception as error:
           # One bad pass must not end learning and warnings for the whole boot. Whatever was being approached
@@ -363,7 +371,7 @@ class Runtime:
       if after is not None:
         self.settle(event, after)
       return
-    spot = self.learned(kind, p[0], p[1], p[2], strength, self.approach_path(t))
+    spot = self.learned(kind, p[0], p[1], p[2], strength, self.approach_path(t), t)
     if self.clips:
       self.note_pass(spot, self.pointer(t))
     if event is not None and spot is not None:
@@ -371,12 +379,17 @@ class Runtime:
       self.events.append(event)
       del self.events[:-4]
 
-  def learned(self, kind, lat, lon, hdg, strength, path):
+  def learned(self, kind, lat, lon, hdg, strength, path, t=None):
     try:
       with self.lock:
         if self.home_zone and self.store.in_zone(lat, lon, ZONE_M):
           return None
+        first = self.store.next_id
+        holes = {s["id"] for s in self.store.near(lat, lon) if s["kind"] == core.POTHOLE} if kind == core.BUMP else ()
         spot = self.store.observe(kind, lat, lon, hdg, strength, self.drive, now=self.wall(), path=path)
+        if t is not None and kind == core.BUMP and spot["kind"] == core.BUMP and (spot["id"] >= first or spot["id"] in holes):
+          self.new_bump = t                # a bump that was not known before, or was known as a pothole until now:
+                                           # lookahead() may say so
     except Exception:
       self.learn_errors += 1               # a fault while learning must never stop warnings and slowdowns
       return None
@@ -396,7 +409,7 @@ class Runtime:
       return
     part = min(1.0, max(0.0, (held["odo"] - before[1]) / total))
     event["spot"] = self.learned(core.BUMP, before[2] + part * (after[2] - before[2]), before[3] + part * (after[3] - before[3]),
-                                 before[4], event["strength"], held["path"])
+                                 before[4], event["strength"], held["path"], event["t"])
     self.note_pass(event["spot"], held.get("where"))
 
   def follow_up(self, now):
@@ -466,15 +479,25 @@ class Runtime:
         self.found = (pothole, bump)
     else:
       self.found = (None, None)
+    # "Speed bump saved": once, for a bump stored just now that was not known before. Only information, so it gives
+    # way: not while another voice packet is going out, not right after a pothole warning, not late. A pothole
+    # warning that falls due in this same step (below) replaces it.
+    if self.new_bump is not None:
+      felt, self.new_bump = self.new_bump, None
+      if self.saved_voice and not self.voice_left and 0.0 <= now - felt <= SAVED_MAX_S and now - self.spoke > SAVED_QUIET_S:
+        self.seq += 1
+        self.voice_left = 4
+        self.voice_kind = VOICE_SAVED
     # voice: once per spot per pass
     if self.voice and pothole and 5.0 < pothole[0] <= self.warn_s * v and now - self.announced.get(pothole[1]["id"], -1e9) > 60.0:
       self.announced[pothole[1]["id"]] = now
       self.seq += 1
       self.voice_left = 4
+      self.voice_kind, self.spoke = VOICE_POTHOLE, now
       self.stats["warned"] += 1
     if self.voice_left:
       self.voice_left -= 1
-      pubs[0].send(VOICE.pack(mono, self.seq))   # repeated so a busy soundd still sees it in time
+      pubs[0].send(VOICE.pack(mono, self.seq, self.voice_kind))   # repeated so a busy soundd still sees it in time
     # bump being approached
     tg = self.target
     if bump and (bump[1]["id"] in self.done or (tg is not None and bump[1] is tg["spot"])):
@@ -619,14 +642,26 @@ class Runtime:
       # of the approach is shared with another road. The bump stays where it is (target or next), but slowing
       # for it does not start and it is not counted as refused until the turn is made. A sharp turn slows the
       # car anyway; the start right after it gets the wider limit once, for this bump only.
+      # Room check (0.4.2). Where the stored points show the road coming round gradually it is a bend, not a
+      # junction, and a car can keep its speed through it. There the bump is held only while it can still be
+      # slowed for afterwards: from the stored point where the approach has turned, less a short distance for
+      # noticing the turn (at least CORNER_ROOM_M in all), the bump speed must be reachable from the car's
+      # present speed within the normal start limit. Worked out on every step and per bump: when the car gets
+      # faster and the room runs out, slowing starts at once, as it did until 0.4.0. (At a junction, where the
+      # turn lies between two stored points, the hold is as in 0.4.1: there the car slows for the corner.)
       held = False
       if not c["go"] and dc > 5.0 and core.bdiff(tg["cur"], c["spot"]["hdg"]) > CORNER_DEG:
-        held = dc > (core.straight_from(c["spot"], tg["at"], tg["hdg"], tg["way"], CORNER_DEG) if c is tg else
-                     core.straight_from(c["spot"], dc, tg["cur"], None, CORNER_DEG))
+        turn = (core.straight_from(c["spot"], tg["at"], tg["hdg"], tg["way"], CORNER_DEG) if c is tg else
+                core.straight_from(c["spot"], dc, tg["cur"], None, CORNER_DEG))
+        held = dc > turn
+        if held and core.straight_from(c["spot"], *((tg["at"], tg["hdg"], tg["way"]) if c is tg else (dc, tg["cur"], None)), 15.0) < turn:
+          # the stored points show the road coming round gradually: a bend, not a junction
+          room = max(turn - CORNER_NOTICE_S * v - 5.0, CORNER_ROOM_M)
+          held = (v * v - v_bump * v_bump) / (2.0 * room) <= 1.5 * self.braking
       turned, c["held"] = bool(c.get("held")) and not held, held
       if not c["go"] and not held:
         need = (v * v - v_bump * v_bump) / (2.0 * max(dc - 5.0, 1.0))
-        if need <= (max(limit, 2.5 * self.braking) if turned else limit):
+        if need <= (max(limit, CORNER_LIMIT * self.braking) if turned else limit):
           # A late start brakes steadily at what it needs (the hook accepts up to 0.9 m/s2), instead of asking
           # for the gentler ramp that already lies below the car's speed.
           c["go"], c["brake"] = True, min(0.9, max(self.braking, need))
@@ -854,6 +889,7 @@ class Runtime:
       if self.voice and not self.driving:
         self.seq += 1
         self.voice_left = 4
+        self.voice_kind = VOICE_POTHOLE
       return
     with self.lock:
       spots = self.listed()
