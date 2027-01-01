@@ -61,7 +61,7 @@ Our pothole detection builds on that code. Road Spots adds its own way of recogn
 
 ## Problems and ideas
 
-[Open an issue](https://github.com/sckndgn/ZeroG/issues) and tell us your car, StarPilot version, Road Spots version and what happened. **Don't post your spot file, drive logs or map screenshots**, because they show where you drive.
+[Open an issue](https://github.com/sckndgn/ZeroG/issues) and tell us your car, StarPilot version, Road Spots version and what happened. You don't need to add drive logs or your spot list.
 
 The code and this manual were written by Claude, Anthropic's AI, directed and tested by sckndgn.
 

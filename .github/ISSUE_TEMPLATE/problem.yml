@@ -3,7 +3,7 @@ description: Something went wrong with Road Spots, or you have an idea
 body:
   - type: markdown
     attributes:
-      value: "**Please don't post your spot file, drive logs, routes or map screenshots.** They show where you drive."
+      value: "A short description is enough. Please leave out drive logs and your spot list, because this page is public."
   - type: textarea
     id: what
     attributes:

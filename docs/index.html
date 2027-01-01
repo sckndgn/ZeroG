@@ -145,7 +145,7 @@ details{border-bottom:1px solid var(--line)}summary{font-weight:600;font-size:19
 <tr><th scope="row">It loses bumps, and GPS is poor</th><td>With Konik, GPS could restart often while the comma had internet. StarPilot's testing version has a fix since 31 December 2026, so update StarPilot first.</td></tr>
 <tr><th scope="row">“Sensor layout not supported”</th><td>Your device isn't mounted or built like the comma 4 we tested, so speed bumps aren't detected.</td></tr>
 <tr><th scope="row">“Running; saving failed”</th><td>The comma couldn't write its file, often because storage is full. Free some space.</td></tr></tbody></table>
-<h3>Report a problem</h3><p>Open an issue <a href="https://github.com/sckndgn/ZeroG/issues">on GitHub</a> with your car, StarPilot version, Road Spots version and what happened. Please don't post your spot file, drive logs or map screenshots, because they show where you drive.</p>
+<h3>Report a problem</h3><p>Open an issue <a href="https://github.com/sckndgn/ZeroG/issues">on GitHub</a> with your car, StarPilot version, Road Spots version and what happened. You don't need to add drive logs or your spot list.</p>
 <h3>Turn it off</h3><p>To stop only the slowdown, switch off <b>Slow down for speed bumps</b> and <b>Slow down for potholes</b>, and restart. To remove everything, disable or uninstall Road Spots in ZeroG and restart. If the background service stops by itself, the car returns to normal StarPilot driving in just over a second.</p></div></section>
 <section class="band" id="tests"><div class="in"><h2>Tested a lot offline, very little on the road</h2>
 <div class="figs"><div><b>71 hours</b><span>offline: 3,847 km of recorded drives, replayed on a computer</span></div><div><b>9 of 10</b><span>known bumps where the slowdown was active in that replay</span></div></div>
@@ -155,8 +155,7 @@ details{border-bottom:1px solid var(--line)}summary{font-weight:600;font-size:19
 </div></section>
 <section class="band alt" id="privacy"><div class="in"><h2>Your spots stay on your comma</h2><ul>
 <li>Road Spots has no network access and sends nothing. The list of spots is a file on the device. Only the optional map package can show it on your home network.</li>
-<li>That file still shows roads you drive, so don't share it.</li>
-<li>The places where your last 12 drives started or ended get a private circle of 100 m. The centres of those circles are stored in the same file, and the saved way to a bump just outside can start inside the circle.</li>
+<li>No spots are learned within 100 m of where your last 12 drives started or ended. You can turn that off.</li>
 <li>Shakes felt only once are forgotten after 60 days.</li>
 <li>Uninstalling Road Spots doesn't delete the list. Your spots are still there if you install it again, but also if you sell the comma, so reset the device first.</li></ul><h3>An idea for later</h3><p>One day, spots like these could help train driving models that recognise bumps by themselves. Nothing like that is built today. If it ever is, it should be off by default and ask you first.</p></div></section>
 <section class="band" id="thanks"><div class="in"><h2>Thank you, eyezenheim2</h2>
