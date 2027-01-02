@@ -36,6 +36,7 @@ The files are in `osm/v1/`. If your country is missing, [open an issue](https://
 | Sweden | `se.bin` | 18,528 | 0.7 MB | 31 December 2026 |
 | Switzerland | `ch.bin` | 9,058 | 0.3 MB | 31 December 2026 |
 | Türkiye | `tr.bin` | 7,941 | 0.3 MB | 31 December 2026 |
+| United Kingdom | `gb.bin` | 257,522 | 8.2 MB | 31 December 2026 |
 
 ## United States
 
