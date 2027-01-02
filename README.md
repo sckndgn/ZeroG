@@ -19,20 +19,24 @@ The files are in `osm/v1/`. If your country is missing, [open an issue](https://
 | Denmark | `dk.bin` | 44,063 | 1.5 MB | 31 December 2026 |
 | Estonia | `ee.bin` | 4,955 | 0.2 MB | 31 December 2026 |
 | Finland | `fi.bin` | 11,783 | 0.4 MB | 31 December 2026 |
+| France | `fr.bin` | 219,592 | 7.5 MB | 31 December 2026 |
 | Germany | `de.bin` | 41,454 | 1.4 MB | 31 December 2026 |
 | Greece | `gr.bin` | 357 | 13 KB | 31 December 2026 |
 | Hungary | `hu.bin` | 13,306 | 0.5 MB | 31 December 2026 |
 | Ireland (with Northern Ireland) | `ie.bin` | 58,018 | 1.8 MB | 31 December 2026 |
+| Italy | `it.bin` | 44,704 | 1.6 MB | 31 December 2026 |
 | Latvia | `lv.bin` | 6,520 | 0.2 MB | 31 December 2026 |
 | Lithuania | `lt.bin` | 7,182 | 0.3 MB | 31 December 2026 |
 | Luxembourg | `lu.bin` | 1,351 | 46 KB | 31 December 2026 |
 | Malta | `mt.bin` | 85 | 3 KB | 31 December 2026 |
 | Netherlands | `nl.bin` | 197,728 | 6.5 MB | 31 December 2026 |
 | Norway | `no.bin` | 28,242 | 1.0 MB | 31 December 2026 |
+| Poland | `pl.bin` | 99,859 | 3.5 MB | 31 December 2026 |
 | Portugal | `pt.bin` | 11,970 | 0.4 MB | 31 December 2026 |
 | Romania | `ro.bin` | 4,068 | 0.1 MB | 31 December 2026 |
 | Slovakia | `sk.bin` | 6,018 | 0.2 MB | 31 December 2026 |
 | Slovenia | `si.bin` | 2,844 | 100 KB | 31 December 2026 |
+| Spain | `es.bin` | 46,576 | 1.6 MB | 31 December 2026 |
 | Sweden | `se.bin` | 18,528 | 0.7 MB | 31 December 2026 |
 | Switzerland | `ch.bin` | 9,058 | 0.3 MB | 31 December 2026 |
 | Türkiye | `tr.bin` | 7,941 | 0.3 MB | 31 December 2026 |

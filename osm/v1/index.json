@@ -213,6 +213,16 @@
    "spots": 4955
   },
   {
+   "bytes": 1629121,
+   "code": "es",
+   "date": "2026-12-31",
+   "file": "es.bin",
+   "left": 0,
+   "name": "Spain",
+   "sha256": "2ac06c9ec256f6cb4602269308392c22ec452e3852124263f1684154e8e1b6d4",
+   "spots": 46576
+  },
+  {
    "bytes": 416615,
    "code": "fi",
    "date": "2026-12-31",
@@ -221,6 +231,16 @@
    "name": "Finland",
    "sha256": "cc6415675fc3d04dc3787bdb79cfdb967993b8b579b7045a41bbedc95ce3ab37",
    "spots": 11783
+  },
+  {
+   "bytes": 7545937,
+   "code": "fr",
+   "date": "2026-12-31",
+   "file": "fr.bin",
+   "left": 0,
+   "name": "France",
+   "sha256": "400ba5fc79aa0cac49ae51f817a4a99e533fdb2a5704038ff7eddcebfc64c133",
+   "spots": 219592
   },
   {
    "bytes": 8233192,
@@ -271,6 +291,16 @@
    "name": "Ireland (with Northern Ireland)",
    "sha256": "155af33ba18c608a856742291e6ca106a43619f6429c129c54276d305acf531c",
    "spots": 58018
+  },
+  {
+   "bytes": 1562166,
+   "code": "it",
+   "date": "2026-12-31",
+   "file": "it.bin",
+   "left": 0,
+   "name": "Italy",
+   "sha256": "01c267d79fcb3e6302045162ed07c36878618f3a6462cbfa285cebbc00fdfe25",
+   "spots": 44704
   },
   {
    "bytes": 265892,
@@ -331,6 +361,16 @@
    "name": "Norway",
    "sha256": "b33abcd16c21575ad539cfca9f2067e41cb05f418145862168be6f839a99089e",
    "spots": 28242
+  },
+  {
+   "bytes": 3491624,
+   "code": "pl",
+   "date": "2026-12-31",
+   "file": "pl.bin",
+   "left": 0,
+   "name": "Poland",
+   "sha256": "51ef75a441f0ebbc718167d367fd8be87186086eec60357022be133bb9145718",
+   "spots": 99859
   },
   {
    "bytes": 411348,
