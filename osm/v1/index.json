@@ -3,6 +3,306 @@
  "licence": "ODbL 1.0, (c) OpenStreetMap contributors",
  "lists": [
   {
+   "bytes": 179805,
+   "code": "at",
+   "date": "2026-12-31",
+   "file": "at.bin",
+   "left": 0,
+   "name": "Austria",
+   "sha256": "d51709722ea52f95fb4a672117d996c2290c2df9bd304ab83363dcc1964742aa",
+   "spots": 5021
+  },
+  {
+   "bytes": 1108923,
+   "code": "be",
+   "date": "2026-12-31",
+   "file": "be.bin",
+   "left": 0,
+   "name": "Belgium",
+   "sha256": "aa6f6be6c14f1d42788de04511f94d2cd6b732215f5d35c37066449aa934ef2a",
+   "spots": 31888
+  },
+  {
+   "bytes": 206423,
+   "code": "bg",
+   "date": "2026-12-31",
+   "file": "bg.bin",
+   "left": 0,
+   "name": "Bulgaria",
+   "sha256": "23c66c0c5612ee23e53e75f2ad8924ec77978aa5dfa61032aff98e96100b77d6",
+   "spots": 5424
+  },
+  {
+   "bytes": 70276,
+   "code": "ca-ab",
+   "date": "2026-12-31",
+   "file": "ca-ab.bin",
+   "left": 0,
+   "name": "Canada: Alberta",
+   "sha256": "faaf3afdeff536508c9648b495fe8609160e02a2d3765174f8e8558f58d69acb",
+   "spots": 1960
+  },
+  {
+   "bytes": 574085,
+   "code": "ca-bc",
+   "date": "2026-12-31",
+   "file": "ca-bc.bin",
+   "left": 0,
+   "name": "Canada: British Columbia",
+   "sha256": "74e8d6fef68a6f67813c310340ea87dea202bf79351ac81c5f806d009a562231",
+   "spots": 15590
+  },
+  {
+   "bytes": 9672,
+   "code": "ca-mb",
+   "date": "2026-12-31",
+   "file": "ca-mb.bin",
+   "left": 0,
+   "name": "Canada: Manitoba",
+   "sha256": "20dbe6020ed4833f6d049779a33499e5b2b00eed2fefe9125ebb6d6ba50180b7",
+   "spots": 263
+  },
+  {
+   "bytes": 8379,
+   "code": "ca-nb",
+   "date": "2026-12-31",
+   "file": "ca-nb.bin",
+   "left": 0,
+   "name": "Canada: New Brunswick",
+   "sha256": "0fe6ca0d5e24ff055a01946f4689af6a978c058c5950eb69a2d05d4fc298d164",
+   "spots": 222
+  },
+  {
+   "bytes": 2600,
+   "code": "ca-nl",
+   "date": "2026-12-31",
+   "file": "ca-nl.bin",
+   "left": 0,
+   "name": "Canada: Newfoundland and Labrador",
+   "sha256": "4d56a871cd7e9f34704c1456b2d73733f5ee6989f35f875fc1d8e7ac7a8d84be",
+   "spots": 70
+  },
+  {
+   "bytes": 4692,
+   "code": "ca-ns",
+   "date": "2026-12-31",
+   "file": "ca-ns.bin",
+   "left": 0,
+   "name": "Canada: Nova Scotia",
+   "sha256": "20c3dfb3b6c4bf147ad76b173fd15799c88188fed6e4c642cc6fee20d0b91169",
+   "spots": 131
+  },
+  {
+   "bytes": 317,
+   "code": "ca-nt",
+   "date": "2026-12-31",
+   "file": "ca-nt.bin",
+   "left": 0,
+   "name": "Canada: Northwest Territories",
+   "sha256": "c12da0cdb7043a4ee79bc0f88c95a0c766fdd3959c82e411591854c4aac74bbe",
+   "spots": 4
+  },
+  {
+   "bytes": 469939,
+   "code": "ca-on",
+   "date": "2026-12-31",
+   "file": "ca-on.bin",
+   "left": 0,
+   "name": "Canada: Ontario",
+   "sha256": "128193f026987298c3268f460ebbf7f444c3288198b1b054d2b9494b159281aa",
+   "spots": 13181
+  },
+  {
+   "bytes": 1511,
+   "code": "ca-pe",
+   "date": "2026-12-31",
+   "file": "ca-pe.bin",
+   "left": 0,
+   "name": "Canada: Prince Edward Island",
+   "sha256": "b83e1f3762abe2707b9743e4bf890966da44d06a10799ef5e6aec84ee807154f",
+   "spots": 36
+  },
+  {
+   "bytes": 418660,
+   "code": "ca-qc",
+   "date": "2026-12-31",
+   "file": "ca-qc.bin",
+   "left": 0,
+   "name": "Canada: Quebec",
+   "sha256": "381acc49f7b09e4e4fa91eb5f700e4e7768af4d24d132f81f2a1d5f3062fb60b",
+   "spots": 11237
+  },
+  {
+   "bytes": 5076,
+   "code": "ca-sk",
+   "date": "2026-12-31",
+   "file": "ca-sk.bin",
+   "left": 0,
+   "name": "Canada: Saskatchewan",
+   "sha256": "08bf41281cfa5005c5e901b125a226b320fcd9ec441ee4aa13197477a114f1cf",
+   "spots": 145
+  },
+  {
+   "bytes": 351,
+   "code": "ca-yt",
+   "date": "2026-12-01",
+   "file": "ca-yt.bin",
+   "left": 0,
+   "name": "Canada: Yukon",
+   "sha256": "85b692e022d017001c2f5f7317c24c8af2c6318a02723f445992899e8346ec8b",
+   "spots": 4
+  },
+  {
+   "bytes": 303652,
+   "code": "ch",
+   "date": "2026-12-31",
+   "file": "ch.bin",
+   "left": 0,
+   "name": "Switzerland",
+   "sha256": "3d14a66b6d553c3706b3b3c8dfb3a18a2d02054b80948dba8a970079a91b1af3",
+   "spots": 9058
+  },
+  {
+   "bytes": 301302,
+   "code": "cy",
+   "date": "2026-12-31",
+   "file": "cy.bin",
+   "left": 1,
+   "name": "Cyprus",
+   "sha256": "e916d52deb30d95425de39e7af222e2d16f5c27c61a277a3aafe7c37258ab285",
+   "spots": 8708
+  },
+  {
+   "bytes": 588947,
+   "code": "cz",
+   "date": "2026-12-31",
+   "file": "cz.bin",
+   "left": 0,
+   "name": "Czechia",
+   "sha256": "d09c436a8f62aa0126aeca7292cb64de35503a131eb74ff2f55f8bc6f3ea2569",
+   "spots": 16992
+  },
+  {
+   "bytes": 1444829,
+   "code": "de",
+   "date": "2026-12-31",
+   "file": "de.bin",
+   "left": 0,
+   "name": "Germany",
+   "sha256": "3493ef7aca27c0d8844a3a4d1ac1abacfe0bd9884b7a6dba9e3cd97e971cda49",
+   "spots": 41454
+  },
+  {
+   "bytes": 1486006,
+   "code": "dk",
+   "date": "2026-12-31",
+   "file": "dk.bin",
+   "left": 0,
+   "name": "Denmark",
+   "sha256": "eb8cfd95ab5bff29f3d99fa009a0a0e4b62e49123c9b6f1532cd650be02d5bba",
+   "spots": 44063
+  },
+  {
+   "bytes": 173629,
+   "code": "ee",
+   "date": "2026-12-31",
+   "file": "ee.bin",
+   "left": 0,
+   "name": "Estonia",
+   "sha256": "8cabc48faf7a6bc86ae9ffd554ccde6ad98307c4ec88ed9ab85e47b93fffc14e",
+   "spots": 4955
+  },
+  {
+   "bytes": 416615,
+   "code": "fi",
+   "date": "2026-12-31",
+   "file": "fi.bin",
+   "left": 0,
+   "name": "Finland",
+   "sha256": "cc6415675fc3d04dc3787bdb79cfdb967993b8b579b7045a41bbedc95ce3ab37",
+   "spots": 11783
+  },
+  {
+   "bytes": 13172,
+   "code": "gr",
+   "date": "2026-12-31",
+   "file": "gr.bin",
+   "left": 0,
+   "name": "Greece",
+   "sha256": "1d900cf502bb2656e8fcccd436b905b06b7a1a28c20ee40cc1a16d1fa22ed936",
+   "spots": 357
+  },
+  {
+   "bytes": 142138,
+   "code": "hr",
+   "date": "2026-12-31",
+   "file": "hr.bin",
+   "left": 0,
+   "name": "Croatia",
+   "sha256": "c0a926e57b675f22896c593fbf98687497d63134d3ab9da09479006c83d2ec8d",
+   "spots": 3989
+  },
+  {
+   "bytes": 505810,
+   "code": "hu",
+   "date": "2026-12-31",
+   "file": "hu.bin",
+   "left": 0,
+   "name": "Hungary",
+   "sha256": "51af4e62e38f7ff4b914615cac1a1604f3cc697cde39498aa20e23cc1f89c466",
+   "spots": 13306
+  },
+  {
+   "bytes": 1752026,
+   "code": "ie",
+   "date": "2026-12-31",
+   "file": "ie.bin",
+   "left": 1,
+   "name": "Ireland (with Northern Ireland)",
+   "sha256": "155af33ba18c608a856742291e6ca106a43619f6429c129c54276d305acf531c",
+   "spots": 58018
+  },
+  {
+   "bytes": 265892,
+   "code": "lt",
+   "date": "2026-12-31",
+   "file": "lt.bin",
+   "left": 0,
+   "name": "Lithuania",
+   "sha256": "c6b59fb1bff8f0e5d177a5a377ad37ba18e4c8345a42bcdafe05b13e93aa4ecd",
+   "spots": 7182
+  },
+  {
+   "bytes": 45628,
+   "code": "lu",
+   "date": "2026-12-31",
+   "file": "lu.bin",
+   "left": 0,
+   "name": "Luxembourg",
+   "sha256": "0ebf3b2f1cbe3aced1d507439d02f24809879619db50b3437ebfe6d99791d7da",
+   "spots": 1351
+  },
+  {
+   "bytes": 226960,
+   "code": "lv",
+   "date": "2026-12-31",
+   "file": "lv.bin",
+   "left": 0,
+   "name": "Latvia",
+   "sha256": "235e285166be69e0c8ded9061619eef5571e71ae65c3a8d89dd7f2a3f7d13d56",
+   "spots": 6520
+  },
+  {
+   "bytes": 3040,
+   "code": "mt",
+   "date": "2026-12-31",
+   "file": "mt.bin",
+   "left": 1,
+   "name": "Malta",
+   "sha256": "e7607e1413956f692fda2737eb7c70eeb06869bffa1a12b21e00b0e1e68240ac",
+   "spots": 85
+  },
+  {
    "bytes": 6476490,
    "code": "nl",
    "date": "2026-12-31",
@@ -13,6 +313,66 @@
    "spots": 197728
   },
   {
+   "bytes": 951383,
+   "code": "no",
+   "date": "2026-12-31",
+   "file": "no.bin",
+   "left": 0,
+   "name": "Norway",
+   "sha256": "b33abcd16c21575ad539cfca9f2067e41cb05f418145862168be6f839a99089e",
+   "spots": 28242
+  },
+  {
+   "bytes": 411348,
+   "code": "pt",
+   "date": "2026-12-31",
+   "file": "pt.bin",
+   "left": 0,
+   "name": "Portugal",
+   "sha256": "d14cc92955a5be2f8c1dd7515bbbc3b3c5b792216f1586d2bd80af9ff715bc19",
+   "spots": 11970
+  },
+  {
+   "bytes": 146802,
+   "code": "ro",
+   "date": "2026-12-31",
+   "file": "ro.bin",
+   "left": 0,
+   "name": "Romania",
+   "sha256": "47d432a401b7826703f1b3a82aa3a580edd9e93c006c111309daa9ffd7330090",
+   "spots": 4068
+  },
+  {
+   "bytes": 663672,
+   "code": "se",
+   "date": "2026-12-31",
+   "file": "se.bin",
+   "left": 0,
+   "name": "Sweden",
+   "sha256": "5035ed91dcdc12888eb16cf0f7ff6b9738c5aa6ceb7fc69f71520b795aa32169",
+   "spots": 18528
+  },
+  {
+   "bytes": 99729,
+   "code": "si",
+   "date": "2026-12-31",
+   "file": "si.bin",
+   "left": 0,
+   "name": "Slovenia",
+   "sha256": "e6d0ff9cbc1c5375953cfd00ba03044b1a279ca7dfab5ff6177200c49c6d1bca",
+   "spots": 2844
+  },
+  {
+   "bytes": 206784,
+   "code": "sk",
+   "date": "2026-12-31",
+   "file": "sk.bin",
+   "left": 0,
+   "name": "Slovakia",
+   "sha256": "acc1f235bd25548fcabb15d9296ee10c0e1645bc736ecd0ffc4d213b1499e783",
+   "spots": 6018
+  },
+  {
    "bytes": 294423,
    "code": "tr",
    "date": "2026-12-31",
@@ -21,6 +381,526 @@
    "name": "T\u00fcrkiye",
    "sha256": "6cca0af2dcd24ca30ce661dcc549bfbb40efdac6eed556d512467cd7eec305c4",
    "spots": 7941
+  },
+  {
+   "bytes": 18960,
+   "code": "us-ak",
+   "date": "2026-12-31",
+   "file": "us-ak.bin",
+   "left": 0,
+   "name": "USA: Alaska",
+   "sha256": "713af1b01556de83b41ac4652b66da6d82d04e10ed51fa2e711a5c7571739298",
+   "spots": 479
+  },
+  {
+   "bytes": 65583,
+   "code": "us-al",
+   "date": "2026-12-31",
+   "file": "us-al.bin",
+   "left": 0,
+   "name": "USA: Alabama",
+   "sha256": "4756b8da6f8756fa20cf1b597a114e1697cf5fc9f1b237d5eece1eea310597fb",
+   "spots": 1774
+  },
+  {
+   "bytes": 22979,
+   "code": "us-ar",
+   "date": "2026-12-31",
+   "file": "us-ar.bin",
+   "left": 0,
+   "name": "USA: Arkansas",
+   "sha256": "d0be5cd01d6bf85c4e5c4a3005035643559267c8457a338b44594aac6e037479",
+   "spots": 605
+  },
+  {
+   "bytes": 887697,
+   "code": "us-az",
+   "date": "2026-12-31",
+   "file": "us-az.bin",
+   "left": 0,
+   "name": "USA: Arizona",
+   "sha256": "506e21d6e57a12388076e4da74756cd79f8dba056ceeb781a0e533f894799342",
+   "spots": 24401
+  },
+  {
+   "bytes": 2379585,
+   "code": "us-ca",
+   "date": "2026-12-31",
+   "file": "us-ca.bin",
+   "left": 0,
+   "name": "USA: California",
+   "sha256": "fee6b786287b1ff41992bdd8c9c4d5c47754086f71a7abe34b4f74d18b9cbc52",
+   "spots": 66584
+  },
+  {
+   "bytes": 158781,
+   "code": "us-co",
+   "date": "2026-12-31",
+   "file": "us-co.bin",
+   "left": 0,
+   "name": "USA: Colorado",
+   "sha256": "852188da4cb44e8ac6533eac63ffca595c32770e00d1bdae921bfbaac82d7484",
+   "spots": 4560
+  },
+  {
+   "bytes": 57402,
+   "code": "us-ct",
+   "date": "2026-12-31",
+   "file": "us-ct.bin",
+   "left": 0,
+   "name": "USA: Connecticut",
+   "sha256": "1bb7c958651ae8dfbcdb02a39982681bf6bbf8764ff72482f520dd8835450482",
+   "spots": 1663
+  },
+  {
+   "bytes": 188414,
+   "code": "us-dc",
+   "date": "2026-12-31",
+   "file": "us-dc.bin",
+   "left": 0,
+   "name": "USA: District of Columbia",
+   "sha256": "4ed823f8a245d36f97dcb3b849542ddcd8fd7a51df039068bb008071563a37be",
+   "spots": 5021
+  },
+  {
+   "bytes": 56975,
+   "code": "us-de",
+   "date": "2026-12-31",
+   "file": "us-de.bin",
+   "left": 0,
+   "name": "USA: Delaware",
+   "sha256": "7274c3bf193aab197969f34d2283ef1cb2cb2e68b541da5ceb647ffd4001c6c6",
+   "spots": 1531
+  },
+  {
+   "bytes": 699798,
+   "code": "us-fl",
+   "date": "2026-12-31",
+   "file": "us-fl.bin",
+   "left": 0,
+   "name": "USA: Florida",
+   "sha256": "6308d91b0e8ccf6b20a89ed51f03c8b1acca2bae1e2877d219176b59c8424a57",
+   "spots": 20886
+  },
+  {
+   "bytes": 208838,
+   "code": "us-ga",
+   "date": "2026-12-31",
+   "file": "us-ga.bin",
+   "left": 0,
+   "name": "USA: Georgia",
+   "sha256": "7cf8211291e7f0585a55469230a6ae238f1f60c979efa7e7b8cbe25ba746dc1e",
+   "spots": 6041
+  },
+  {
+   "bytes": 79894,
+   "code": "us-hi",
+   "date": "2026-12-31",
+   "file": "us-hi.bin",
+   "left": 0,
+   "name": "USA: Hawaii",
+   "sha256": "4aaf520116fdc47294c8debb69dce8ac8063abcff546a1829dbf9d150532e67b",
+   "spots": 2326
+  },
+  {
+   "bytes": 12463,
+   "code": "us-ia",
+   "date": "2026-12-31",
+   "file": "us-ia.bin",
+   "left": 0,
+   "name": "USA: Iowa",
+   "sha256": "bf9598dd46403579646c1a0c0ec1a0dea1a965951aa07339cb79320d447a3d94",
+   "spots": 328
+  },
+  {
+   "bytes": 20089,
+   "code": "us-id",
+   "date": "2026-12-31",
+   "file": "us-id.bin",
+   "left": 0,
+   "name": "USA: Idaho",
+   "sha256": "e43e6080b5c5760efc8f2f6337545d666a040457ad44ef88fee2ebf295f84160",
+   "spots": 588
+  },
+  {
+   "bytes": 81930,
+   "code": "us-il",
+   "date": "2026-12-31",
+   "file": "us-il.bin",
+   "left": 0,
+   "name": "USA: Illinois",
+   "sha256": "a4cb622e144f9e111d2dbf277052abcda17b8e2f6ee7c3bc3453fb7c06ecf124",
+   "spots": 2202
+  },
+  {
+   "bytes": 48431,
+   "code": "us-in",
+   "date": "2026-12-31",
+   "file": "us-in.bin",
+   "left": 0,
+   "name": "USA: Indiana",
+   "sha256": "351800fe8db179dc9c7ad54ddeebcf3dc90957ed086a3e3244c05b05548b246b",
+   "spots": 1393
+  },
+  {
+   "bytes": 30897,
+   "code": "us-ks",
+   "date": "2026-12-31",
+   "file": "us-ks.bin",
+   "left": 0,
+   "name": "USA: Kansas",
+   "sha256": "3d3f427f872cae4e4fd596dd690c0a5f6c5d7d0e774e98288e96ab9250f4c24e",
+   "spots": 893
+  },
+  {
+   "bytes": 46700,
+   "code": "us-ky",
+   "date": "2026-12-31",
+   "file": "us-ky.bin",
+   "left": 0,
+   "name": "USA: Kentucky",
+   "sha256": "c5313a01b2639fa96307c1fce78a50c3f977bfaa21755a95774584c791ab1c76",
+   "spots": 1306
+  },
+  {
+   "bytes": 9689,
+   "code": "us-la",
+   "date": "2026-12-31",
+   "file": "us-la.bin",
+   "left": 0,
+   "name": "USA: Louisiana",
+   "sha256": "b5ffd49909d75f68b6e4f4104d87d35f6eaf3064a53e3b3a78d27906109cc245",
+   "spots": 279
+  },
+  {
+   "bytes": 91263,
+   "code": "us-ma",
+   "date": "2026-12-31",
+   "file": "us-ma.bin",
+   "left": 0,
+   "name": "USA: Massachusetts",
+   "sha256": "1a701b3e91fc4d17891c6804785bdfafbc8bd9733f343358b49c74ddea73dba8",
+   "spots": 2697
+  },
+  {
+   "bytes": 448520,
+   "code": "us-md",
+   "date": "2026-12-31",
+   "file": "us-md.bin",
+   "left": 0,
+   "name": "USA: Maryland",
+   "sha256": "6d9ef4055fa1f7a5201cd2ad6ce4f8d992f50ff02c279cee097bcd2405b6849a",
+   "spots": 12541
+  },
+  {
+   "bytes": 5792,
+   "code": "us-me",
+   "date": "2026-12-31",
+   "file": "us-me.bin",
+   "left": 0,
+   "name": "USA: Maine",
+   "sha256": "93cb72ef836a13ad5dfe276fa15caa49cd558c17a28ffe00f9373ac504de57fe",
+   "spots": 158
+  },
+  {
+   "bytes": 82198,
+   "code": "us-mi",
+   "date": "2026-12-31",
+   "file": "us-mi.bin",
+   "left": 0,
+   "name": "USA: Michigan",
+   "sha256": "92ea6a73bf6189b91a498d153be404a9fdd2207c5c113253264704829723c8c1",
+   "spots": 2167
+  },
+  {
+   "bytes": 43080,
+   "code": "us-mn",
+   "date": "2026-12-31",
+   "file": "us-mn.bin",
+   "left": 0,
+   "name": "USA: Minnesota",
+   "sha256": "529a56ad2822a96ce35ad82848fa0ef6967b92bba4e75b5d473e7c2a4b5c4855",
+   "spots": 1162
+  },
+  {
+   "bytes": 50394,
+   "code": "us-mo",
+   "date": "2026-12-31",
+   "file": "us-mo.bin",
+   "left": 0,
+   "name": "USA: Missouri",
+   "sha256": "75669d676115f98aa8c66f0da511b3eb8d2e935e89b67e737613a626341d508d",
+   "spots": 1332
+  },
+  {
+   "bytes": 9196,
+   "code": "us-ms",
+   "date": "2026-12-31",
+   "file": "us-ms.bin",
+   "left": 0,
+   "name": "USA: Mississippi",
+   "sha256": "3e210dad0dcf43fd4c9c082d8828a64da6e931a80ae542d7a869e6b6470ec42d",
+   "spots": 246
+  },
+  {
+   "bytes": 4271,
+   "code": "us-mt",
+   "date": "2026-12-31",
+   "file": "us-mt.bin",
+   "left": 0,
+   "name": "USA: Montana",
+   "sha256": "2fa54b66cc7cd473b6aee403b9c56a947b5da931d2a398ac7086d13a5462f1af",
+   "spots": 105
+  },
+  {
+   "bytes": 283852,
+   "code": "us-nc",
+   "date": "2026-12-31",
+   "file": "us-nc.bin",
+   "left": 0,
+   "name": "USA: North Carolina",
+   "sha256": "7111282417e184479fdfabf5873900e0d9ef0d3ea356c42f2fe6e84b3c9b311a",
+   "spots": 7914
+  },
+  {
+   "bytes": 3035,
+   "code": "us-nd",
+   "date": "2026-12-31",
+   "file": "us-nd.bin",
+   "left": 0,
+   "name": "USA: North Dakota",
+   "sha256": "92bf18fd47c390a9d42dbfa1823097644e2cc3467df078aae89aafa3c411954c",
+   "spots": 78
+  },
+  {
+   "bytes": 49025,
+   "code": "us-ne",
+   "date": "2026-12-31",
+   "file": "us-ne.bin",
+   "left": 0,
+   "name": "USA: Nebraska",
+   "sha256": "269f7dcf0e4aade1c691664821712ae8b9592294492a9b1aff4f38d7250c062c",
+   "spots": 1292
+  },
+  {
+   "bytes": 13578,
+   "code": "us-nh",
+   "date": "2026-12-31",
+   "file": "us-nh.bin",
+   "left": 0,
+   "name": "USA: New Hampshire",
+   "sha256": "3128b331aaf3f66ead9ba6177b8e21dd79ce9ac21b3bb6247a7020eb2058bd7b",
+   "spots": 387
+  },
+  {
+   "bytes": 141504,
+   "code": "us-nj",
+   "date": "2026-12-31",
+   "file": "us-nj.bin",
+   "left": 0,
+   "name": "USA: New Jersey",
+   "sha256": "b60876fa7729d61c95d5a16c12252a968c25b9cdbc501cad64bba06bb57ccbfe",
+   "spots": 3949
+  },
+  {
+   "bytes": 198888,
+   "code": "us-nm",
+   "date": "2026-12-31",
+   "file": "us-nm.bin",
+   "left": 0,
+   "name": "USA: New Mexico",
+   "sha256": "8c71a862c0e781dfd3bc9b409586ba4840dcdcd7d32a888c455709c0dea9c183",
+   "spots": 5502
+  },
+  {
+   "bytes": 82029,
+   "code": "us-nv",
+   "date": "2026-12-31",
+   "file": "us-nv.bin",
+   "left": 0,
+   "name": "USA: Nevada",
+   "sha256": "fb54b3d7153bf16980261c573d2e7b30f97d5980346aec7318757483748e6127",
+   "spots": 2356
+  },
+  {
+   "bytes": 352295,
+   "code": "us-ny",
+   "date": "2026-12-31",
+   "file": "us-ny.bin",
+   "left": 0,
+   "name": "USA: New York",
+   "sha256": "ec35f25f7b2aaf8b3b00101a16eac5b9ad4995ad8fa229698cefffeb58824e5b",
+   "spots": 9258
+  },
+  {
+   "bytes": 209282,
+   "code": "us-oh",
+   "date": "2026-12-31",
+   "file": "us-oh.bin",
+   "left": 0,
+   "name": "USA: Ohio",
+   "sha256": "e484ab87332f993bd5331fca52ea126d2f97adc38b7298e0aca0c617f6b70850",
+   "spots": 5959
+  },
+  {
+   "bytes": 122973,
+   "code": "us-ok",
+   "date": "2026-12-31",
+   "file": "us-ok.bin",
+   "left": 0,
+   "name": "USA: Oklahoma",
+   "sha256": "2300b6ace13010d721671e55ff97c454f169840e24b1dd4d47b15b763e3d7602",
+   "spots": 3590
+  },
+  {
+   "bytes": 507774,
+   "code": "us-or",
+   "date": "2026-12-31",
+   "file": "us-or.bin",
+   "left": 0,
+   "name": "USA: Oregon",
+   "sha256": "ef579170230328c0d9c5e664ea196d7ee900706139a65f2fa7cb59cc24a63886",
+   "spots": 13702
+  },
+  {
+   "bytes": 144688,
+   "code": "us-pa",
+   "date": "2026-12-31",
+   "file": "us-pa.bin",
+   "left": 0,
+   "name": "USA: Pennsylvania",
+   "sha256": "5b0ead68583d3ce42cacb067d5171d004eaa4410877a1955c9f4351f0a3501d8",
+   "spots": 4157
+  },
+  {
+   "bytes": 21446,
+   "code": "us-pr",
+   "date": "2026-12-31",
+   "file": "us-pr.bin",
+   "left": 0,
+   "name": "USA: Puerto Rico",
+   "sha256": "f520d882629f66849f3cc258a5fb541cc6ce79b81d2937bd776ffcf718d1be60",
+   "spots": 586
+  },
+  {
+   "bytes": 8436,
+   "code": "us-ri",
+   "date": "2026-12-31",
+   "file": "us-ri.bin",
+   "left": 0,
+   "name": "USA: Rhode Island",
+   "sha256": "40967ca12bc79e448bd15126dd36d4240deb6ea583c1e0cd58eba7209edac0a9",
+   "spots": 229
+  },
+  {
+   "bytes": 78551,
+   "code": "us-sc",
+   "date": "2026-12-31",
+   "file": "us-sc.bin",
+   "left": 0,
+   "name": "USA: South Carolina",
+   "sha256": "ca1d99923f586a67d749761d57e1f38c07587508f901cbb036f720a1fdf73411",
+   "spots": 2170
+  },
+  {
+   "bytes": 2686,
+   "code": "us-sd",
+   "date": "2026-12-31",
+   "file": "us-sd.bin",
+   "left": 0,
+   "name": "USA: South Dakota",
+   "sha256": "b2d2ce27cb0a6c23efd030bdbfb1c1c8608bd1c12acd39e21d7227b1ae9e9cd6",
+   "spots": 75
+  },
+  {
+   "bytes": 48850,
+   "code": "us-tn",
+   "date": "2026-12-31",
+   "file": "us-tn.bin",
+   "left": 0,
+   "name": "USA: Tennessee",
+   "sha256": "b6b7b2783401489f4b9071366b233e7e3c7ad734d423dbe3b46965da0afdd431",
+   "spots": 1438
+  },
+  {
+   "bytes": 390391,
+   "code": "us-tx",
+   "date": "2026-12-31",
+   "file": "us-tx.bin",
+   "left": 0,
+   "name": "USA: Texas",
+   "sha256": "b9fa2c2397547369097b899a193fe6073114300c7da807f7ce2b4892a2fbda01",
+   "spots": 10707
+  },
+  {
+   "bytes": 166411,
+   "code": "us-ut",
+   "date": "2026-12-31",
+   "file": "us-ut.bin",
+   "left": 0,
+   "name": "USA: Utah",
+   "sha256": "4af2cdb3b7b42160f1d1b354ddd1a5d23b9dc58416b8050d5370fbbdeded81eb",
+   "spots": 4806
+  },
+  {
+   "bytes": 226701,
+   "code": "us-va",
+   "date": "2026-12-31",
+   "file": "us-va.bin",
+   "left": 0,
+   "name": "USA: Virginia",
+   "sha256": "c13fe34cbc55de4ec8eb05de7cadf112d0a84461a2aa2c457b22bb6dbac55126",
+   "spots": 6740
+  },
+  {
+   "bytes": 4316,
+   "code": "us-vt",
+   "date": "2026-12-31",
+   "file": "us-vt.bin",
+   "left": 0,
+   "name": "USA: Vermont",
+   "sha256": "2c3ffc3e47d6c91a18194d319ac532a179ea96766c532c370f70441a5bf4a206",
+   "spots": 119
+  },
+  {
+   "bytes": 510188,
+   "code": "us-wa",
+   "date": "2026-12-31",
+   "file": "us-wa.bin",
+   "left": 0,
+   "name": "USA: Washington",
+   "sha256": "b922eb73dcfa0940927cf48fd1c9af8b64d6a9721f3ea1a042b1b38426128f04",
+   "spots": 14981
+  },
+  {
+   "bytes": 42457,
+   "code": "us-wi",
+   "date": "2026-12-31",
+   "file": "us-wi.bin",
+   "left": 0,
+   "name": "USA: Wisconsin",
+   "sha256": "2340782a50238e1cb36311d2133c86e7f3dd14fa3968949acbf555bcb3211539",
+   "spots": 1044
+  },
+  {
+   "bytes": 7400,
+   "code": "us-wv",
+   "date": "2026-12-31",
+   "file": "us-wv.bin",
+   "left": 0,
+   "name": "USA: West Virginia",
+   "sha256": "3048aea7968eb060430946a4016db8dcb8df9337ecd397005ed4d73cd83b0ee8",
+   "spots": 207
+  },
+  {
+   "bytes": 5628,
+   "code": "us-wy",
+   "date": "2026-12-31",
+   "file": "us-wy.bin",
+   "left": 0,
+   "name": "USA: Wyoming",
+   "sha256": "24f5d50f1f49f281942874dc4d2ddee15935c0e3164337278d700b44c347e9d3",
+   "spots": 157
   }
  ],
  "source": "OpenStreetMap"
