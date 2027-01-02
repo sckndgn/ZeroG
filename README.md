@@ -22,7 +22,7 @@ On a dark country road, you often see a speed bump too late to brake gently. The
 - **Slows down for known speed bumps** while StarPilot controls the speed. It uses the speed you set for that bump, or your own last speed there. It can only lower the speed, and it works only below a speed you choose (70 km/h or 43 mph at first).
 - **Warns about known potholes** by voice, about 4 seconds ahead. If you turn it on, the car also slows down for them.
 - **Can also speak before speed bumps** and when it saves a new spot. Both voices are off at first.
-- **Can use speed bumps from OpenStreetMap.** You [download a country](https://sckndgn.github.io/ZeroG/#osm) on the map page, for now Türkiye or the Netherlands. The car only announces these bumps. If you choose so, it also slows down once it has felt them itself.
+- **Can use speed bumps from OpenStreetMap.** You [download a country or state](https://sckndgn.github.io/ZeroG/#osm) on the map page. There are [lists](https://github.com/sckndgn/ZeroG/tree/data#readme) for the EU, the UK, Norway, Switzerland, Türkiye, the US and Canada. The car only announces these bumps. If you choose so, it also slows down once it has felt them itself.
 - **Forgets repaired spots** after several smooth passes.
 - **Lets you correct it** in Galaxy while parked, or on an optional [map](https://sckndgn.github.io/ZeroG/#map) on your home Wi-Fi. There you can also save and restore your list. The map is a separate package, because it needs network access.
 - **Keeps your spots on the comma.** Road Spots has no network access.
